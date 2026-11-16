@@ -10,7 +10,7 @@ if not DEBUG and SECRET_KEY.startswith('local-development'):
     raise ImproperlyConfigured('Set a unique SECRET_KEY before deployment.')
 ALLOWED_HOSTS = os.getenv('ALLOWED_HOSTS', '127.0.0.1,localhost,[::1]').split(',')
 INSTALLED_APPS = ['django.contrib.admin', 'django.contrib.auth', 'django.contrib.contenttypes',
-                  'django.contrib.sessions', 'django.contrib.messages', 'django.contrib.staticfiles', 'library']
+                  'django.contrib.sessions', 'django.contrib.messages', 'django.contrib.staticfiles', 'library', 'assessments']
 MIDDLEWARE = ['django.middleware.security.SecurityMiddleware', 'django.contrib.sessions.middleware.SessionMiddleware',
               'django.middleware.common.CommonMiddleware', 'django.middleware.csrf.CsrfViewMiddleware',
               'django.contrib.auth.middleware.AuthenticationMiddleware', 'django.contrib.messages.middleware.MessageMiddleware',
@@ -52,7 +52,7 @@ STATIC_ROOT = BASE_DIR / 'staticfiles'
 MEDIA_ROOT = BASE_DIR / 'private_media'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 LOGIN_URL = '/accounts/login/'
-LOGIN_REDIRECT_URL = '/materials/'
+LOGIN_REDIRECT_URL = '/assessments/'
 LOGOUT_REDIRECT_URL = '/materials/'
 DEMO_MODE = os.getenv('DEMO_MODE', '1' if DEBUG else '0') == '1'
 X_FRAME_OPTIONS = 'DENY'

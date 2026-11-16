@@ -1,13 +1,14 @@
 from django.contrib import admin
 from django.contrib.auth import views as auth_views
-from django.urls import path
+from django.urls import include, path
 from django.views.generic import RedirectView, TemplateView
 from library import views
 
 admin.site.site_header = 'Шаг · управление библиотекой'
 admin.site.site_title = 'Шаг'
 urlpatterns = [
-    path('', RedirectView.as_view(pattern_name='catalog', permanent=False)),
+    path('', RedirectView.as_view(pattern_name='assessments', permanent=False)),
+    path('assessments/', include('assessments.urls')),
     path('materials/', views.catalog, name='catalog'),
     path('materials/<slug:slug>/', views.detail, name='detail'),
     path('materials/<slug:slug>/favorite/', views.toggle_favorite, name='toggle_favorite'),

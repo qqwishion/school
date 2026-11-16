@@ -1,0 +1,1 @@
+{{ question.non_field_errors }}{% for hidden in question.hidden_fields %}{{ hidden }}{{ hidden.errors }}{% endfor %}{% for field in question.visible_fields %}<div class="auth-field">{{ field.label_tag }}{{ field }}{% if field.help_text %}<div class="help">{{ field.help_text }}</div>{% endif %}<div class="form-errors">{{ field.errors }}</div></div>{% endfor %}

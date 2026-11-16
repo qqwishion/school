@@ -1,0 +1,2 @@
+{% extends 'base.html' %}{% block title %}Работа сдана · Шаг{% endblock %}
+{% block content %}<section class="auth-panel"><p class="eyebrow">КОНТРОЛЬНАЯ ЗАВЕРШЕНА</p><h1>Работа сдана</h1><p>{{ attempt.participant }}, ваши сохранённые ответы приняты.</p><p class="muted">{{ attempt.room.assessment.title }} · {{ attempt.room.group }}<br>Сдано {{ attempt.submitted_at|date:'d.m.Y H:i' }}. Учитель увидит работу в ведомости и сообщит результат.</p><a class="secondary" href="{% url 'assessment_join' %}">К другой контрольной</a></section>{% endblock %}

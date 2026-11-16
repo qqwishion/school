@@ -37,8 +37,8 @@ def signup(request):
             form.add_error('email', 'Этот email уже зарегистрирован.')
         else:
             login(request, user)
-            return redirect(safe_next(request, reverse('catalog')))
-    return render(request, 'registration/signup.html', {'form': form, 'next': safe_next(request, reverse('catalog'))})
+            return redirect(safe_next(request, reverse('assessments')))
+    return render(request, 'registration/signup.html', {'form': form, 'next': safe_next(request, reverse('assessments'))})
 
 
 def catalog(request, only_favorites=False):
