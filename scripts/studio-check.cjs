@@ -124,6 +124,8 @@ const assert = (value, message) => { if (!value) throw new Error(message); };
   await student.getByRole('button', {name: 'Сохранить ответы', exact: true}).click();
   await student.locator('#save-status').filter({hasText: 'Все ответы сохранены'}).waitFor();
   await student.reload();
+  assert(await student.locator('.journey-question').nth(3).isVisible(), 'Last student step survives reload');
+  await student.locator('#step-navigation button').nth(0).click();
   assert(await student.locator('.journey-question').nth(0).getByRole('radio', {name: '5', exact: true}).isChecked(), 'Journey answers survive reload');
   await student.locator('#step-navigation button').nth(3).click();
   assert((await student.locator('.journey-question').nth(3).locator('textarea').inputValue()).includes('облака'), 'Free answer restored');

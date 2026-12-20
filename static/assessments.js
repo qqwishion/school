@@ -100,8 +100,12 @@ if (workForm) {
     event.preventDefault();
     clearTimeout(inputTimer);
     // Let an in-flight save acknowledge its version before sending the final form.
-    pending.then(() => {
+    save(true).then(() => {
       if (conflict) return;
+      if (!expiring && revision !== lastSavedRevision) {
+        showStatus('Ответы пока не отправлены: проверьте связь и повторите сохранение.', true);
+        return;
+      }
       finalSubmit = true;
       // The next task runs after the browser has finished the cancelled submit event.
       // A microtask can still be inside its re-entrancy guard when no save is pending.
@@ -110,6 +114,11 @@ if (workForm) {
   }, true);
   setInterval(save, 15000);
   window.addEventListener('online', () => save());
+  window.addEventListener('beforeunload', event => {
+    if (!submitting && !conflict && revision !== lastSavedRevision) {
+      event.preventDefault(); event.returnValue = '';
+    }
+  });
   showStatus('Все ответы сохранены');
   function tick() {
     if (deadline === null || !Number.isFinite(deadline)) return;

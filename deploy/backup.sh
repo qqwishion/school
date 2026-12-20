@@ -5,6 +5,8 @@ set -a
 . /etc/orbita/orbita.env
 set +a
 cd /srv/orbita/current
+.venv/bin/python manage.py clearsessions
+.venv/bin/python manage.py cleanup_workspace
 .venv/bin/python manage.py backup --directory /var/backups/orbita
 # Prune only completed timestamped snapshots made by this backup command.
 python3 - <<'PY'

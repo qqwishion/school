@@ -12,15 +12,73 @@
   const selected = [];
   let imported = [], subject = '', limit = 12, editIndex = null, editingNew = false;
   const uuid = () => window.crypto?.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = window.crypto?.getRandomValues ? crypto.getRandomValues(new Uint8Array(1))[0] % 16 : Math.floor(Math.random() * 16); return (c === 'x' ? r : (r & 3) | 8).toString(16); });
-  const key = uuid();
+  let key = uuid();
   const dialog = document.getElementById('task-dialog');
   const previewContent = document.getElementById('task-preview-content');
   const editForm = document.getElementById('task-edit-form');
   const token = document.querySelector('#build-form [name=csrfmiddlewaretoken]').value;
+  let draftId = null, draftRevision = 0, draftChanges = 0, draftSaved = 0;
+  let draftReady = false, draftConflict = false, draftTimer, building = false, leaving = false, editDirty = false;
+  let draftPending = Promise.resolve(true);
+  const draftStatus = document.getElementById('draft-status');
+  const draftButton = document.getElementById('save-draft');
+  function payload() {
+    return {title: document.getElementById('route-title').value.trim(), subject: document.getElementById('route-subject').value,
+      grade: document.getElementById('route-grade').value, duration: document.getElementById('route-untimed').checked ? 40 : (document.getElementById('route-duration').value === '' ? null : Number(document.getElementById('route-duration').value)),
+      untimed: document.getElementById('route-untimed').checked, instructions: document.getElementById('route-instructions').value.trim(),
+      folder: Number(document.getElementById('route-folder')?.value) || null,
+      imported: imported.map(task => JSON.parse(JSON.stringify(task))), tasks: selected.map(task => JSON.parse(JSON.stringify(task)))};
+  }
+  function draftMessage(message, error = false) { draftStatus.textContent = message; draftStatus.dataset.error = String(error); }
+  function scheduleDraft() {
+    if (!draftReady || building || leaving) return;
+    draftChanges++;
+    draftMessage('Есть несохранённые изменения');
+    clearTimeout(draftTimer); draftTimer = setTimeout(() => persistDraft(), 900);
+  }
+  function persistDraft() {
+    clearTimeout(draftTimer);
+    draftPending = draftPending.catch(() => false).then(async () => {
+      if (draftConflict) return false;
+      if (draftId && draftChanges === draftSaved) return true;
+      const revision = draftChanges;
+      draftButton.disabled = true; draftMessage('Сохраняем черновик…');
+      try {
+        const response = await fetch(studio.dataset.draftUrl, {method: 'POST', credentials: 'same-origin',
+          headers: {'Content-Type': 'application/json', 'X-CSRFToken': token},
+          body: JSON.stringify({id: draftId, creation_key: key, revision: draftRevision, payload: payload()})});
+        const data = await response.json();
+        if (!response.ok) {
+          if (data.conflict) {
+            draftConflict = true;
+            const reopen = document.getElementById('draft-reopen');
+            const url = new URL(location.href);
+            if (data.id || draftId) url.searchParams.set('draft', data.id || draftId);
+            url.searchParams.delete('new');
+            reopen.href = url; reopen.hidden = false;
+          }
+          throw new Error(data.error || 'Не удалось сохранить черновик.');
+        }
+        draftId = data.id; key = data.id; draftRevision = data.revision; draftSaved = revision;
+        const url = new URL(location.href); url.searchParams.set('draft', draftId); url.searchParams.delete('new');
+        history.replaceState(null, '', url);
+        const time = new Date(data.updated_at).toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'});
+        draftMessage(draftSaved === draftChanges ? 'Сохранён на сайте в ' + time : 'Есть несохранённые изменения');
+        return true;
+      } catch (error) {
+        draftMessage((error instanceof SyntaxError ? 'Не удалось связаться с сайтом.' : error.message) + ' Страница сохраняет ваши изменения, пока вы её не закрыли.', true);
+        return false;
+      } finally { draftButton.disabled = false; }
+    });
+    return draftPending;
+  }
   const clone = value => JSON.parse(JSON.stringify(value));
   const text = (tag, value, className = '') => { const element = document.createElement(tag); element.textContent = value; element.className = className; return element; };
   const button = (label, className, action) => { const element = text('button', label, className); element.type = 'button'; element.addEventListener('click', action); return element; };
   const normalize = value => value.toLocaleLowerCase('ru-RU').replaceAll('ё', 'е').trim();
+  editForm.addEventListener('input', () => { editDirty = true; });
+  editForm.addEventListener('change', () => { editDirty = true; });
+  dialog.addEventListener('close', () => { editDirty = false; });
   function showStatus(message) { document.getElementById('selection-status').textContent = message; }
   function showDialog() {
     if (!dialog.open) {
@@ -107,6 +165,7 @@
       const remove = button('×', 'small-action remove-task', () => { selected.splice(index, 1); drawSelection(); renderBank(); renderImported(); showStatus('Задание убрано из маршрута.'); }); remove.setAttribute('aria-label', `Убрать: ${task.title}`); actions.append(remove); row.append(actions); list.append(row);
       if (focusIndex === index) title.focus({preventScroll: true});
     });
+    scheduleDraft();
   }
   const sources = [...document.querySelectorAll('[data-source]')];
   function activateSource(tab, focus = false) {
@@ -116,10 +175,14 @@
   document.querySelectorAll('[data-subject]').forEach(chip => chip.addEventListener('click', () => { subject = chip.dataset.subject; document.querySelectorAll('[data-subject]').forEach(button => { button.classList.toggle('is-active', button === chip); button.setAttribute('aria-pressed', String(button === chip)); }); limit = 12; renderBank(); }));
   ['bank-search', 'bank-grade', 'only-visual'].forEach(id => document.getElementById(id).addEventListener(id === 'bank-search' ? 'input' : 'change', () => { limit = 12; renderBank(); }));
   document.getElementById('bank-more').addEventListener('click', () => { limit += 12; renderBank(); });
-  document.getElementById('route-untimed').addEventListener('change', event => document.getElementById('duration-field').hidden = event.target.checked);
+  document.getElementById('route-untimed').addEventListener('change', event => {
+    document.getElementById('duration-field').hidden = event.target.checked;
+    document.getElementById('route-duration').disabled = event.target.checked;
+  });
   function updateEditFields() { const kind = document.getElementById('task-kind').value; document.getElementById('task-options-field').hidden = !['choice', 'order'].includes(kind); document.getElementById('task-answer-field').hidden = kind === 'text'; }
   document.getElementById('task-kind').addEventListener('change', updateEditFields);
   function openEdit(index, newTask = null) {
+    editDirty = false;
     editIndex = index; editingNew = newTask !== null;
     const task = newTask || selected[index];
     previewContent.hidden = true; editForm.hidden = false; document.getElementById('dialog-eyebrow').textContent = editingNew ? 'ВАШЕ НОВОЕ ЗАДАНИЕ' : `ЗАДАНИЕ ${index + 1} · МОЖНО ИЗМЕНИТЬ`;
@@ -160,7 +223,7 @@
       const batch = uuid(); imported = data.tasks.map(task => ({...task, id: `${batch}-${task.id}`}));
       const warnings = document.getElementById('word-warnings'); warnings.replaceChildren(); warnings.hidden = !data.warnings.length;
       data.warnings.forEach(warning => warnings.append(text('p', warning)));
-      document.getElementById('word-actions').hidden = false; document.getElementById('route-title').value = data.title;
+      document.getElementById('word-actions').hidden = false; document.getElementById('route-title').value = data.title; scheduleDraft();
       renderImported(); status.textContent = `Разобрано заданий: ${imported.length}. Их можно посмотреть, добавить и изменить.`;
     } catch (error) { status.textContent = error.message || 'Не удалось разобрать файл. Попробуйте образец.'; }
     finally { submit.disabled = false; }
@@ -170,9 +233,10 @@
     event.preventDefault(); const save = document.getElementById('save-route'); if (!save) return;
     const status = document.getElementById('build-status');
     if (!selected.length) { status.textContent = 'Сначала добавьте хотя бы одно задание.'; return; }
-    save.disabled = true; status.textContent = 'Сохраняем ваш маршрут…';
+    save.disabled = true; building = true; studio.inert = true; status.textContent = 'Сохраняем ваш маршрут…';
     try {
-      const response = await fetch(studio.dataset.buildUrl, {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRFToken': token}, body: JSON.stringify({creation_key: key, title: document.getElementById('route-title').value.trim(), subject: document.getElementById('route-subject').value, grade: document.getElementById('route-grade').value, duration: Number(document.getElementById('route-duration').value), untimed: document.getElementById('route-untimed').checked, instructions: document.getElementById('route-instructions').value.trim(), tasks: selected})});
+      if (!await persistDraft()) throw new Error('Сначала сохраните черновик: ' + draftStatus.textContent);
+      const response = await fetch(studio.dataset.buildUrl, {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRFToken': token}, body: JSON.stringify({...payload(), creation_key: key, draft_id: draftId, draft_revision: draftRevision})});
       if (response.redirected) throw new Error('Войдите в аккаунт и попробуйте ещё раз.');
       const data = await response.json();
       if (!response.ok) {
@@ -180,12 +244,48 @@
         const details = Object.values(data.fields || {}).flat().map(error => error.message).join(' ');
         throw new Error([data.error, details].filter(Boolean).join(' ') || 'Не удалось сохранить маршрут.');
       }
-      location.assign(data.url);
-    } catch (error) { status.textContent = error.message || 'Проверьте подключение и повторите сохранение.'; save.disabled = false; }
+      leaving = true; location.replace(data.url);
+    } catch (error) { status.textContent = error.message || 'Проверьте подключение и повторите сохранение.'; save.disabled = false; building = false; studio.inert = false; }
   }, true);
   const entry = new URLSearchParams(location.search);
   if (entry.get('source') === 'word') activateSource(document.getElementById('word-tab'));
   const initialSubject = [...document.querySelectorAll('[data-subject]')].find(chip => chip.dataset.subject && chip.dataset.subject === entry.get('subject'));
   if (initialSubject) initialSubject.click();
-  renderBank(); drawSelection();
+  const initialDraft = JSON.parse(document.getElementById('studio-draft-data').textContent);
+  if (initialDraft) {
+    draftId = initialDraft.id; key = draftId; draftRevision = initialDraft.revision;
+    selected.push(...initialDraft.payload.tasks); imported = initialDraft.payload.imported || [];
+    ['title', 'subject', 'grade', 'duration', 'instructions', 'folder'].forEach(name => {
+      const field = document.getElementById('route-' + name); if (field) field.value = initialDraft.payload[name] ?? '';
+    });
+    document.getElementById('route-untimed').checked = initialDraft.payload.untimed;
+    document.getElementById('duration-field').hidden = initialDraft.payload.untimed;
+    draftMessage('Продолжение черновика · изменения сохраняются на сайте');
+    if (imported.length) {
+      renderImported(); document.getElementById('word-actions').hidden = false;
+      document.getElementById('word-status').textContent = 'Восстановлено заданий из Word: ' + imported.length;
+      activateSource(document.getElementById('word-tab'));
+    }
+  }
+  document.getElementById('route-duration').disabled = document.getElementById('route-untimed').checked;
+  renderBank(); drawSelection(); draftReady = true;
+  draftButton.hidden = false; draftButton.addEventListener('click', () => persistDraft());
+  document.getElementById('clear-imported').addEventListener('click', () => {
+    imported = []; renderImported(); document.getElementById('word-actions').hidden = true;
+    document.getElementById('word-status').textContent = 'Список разбора очищен. Добавленные задания остались в маршруте.';
+    scheduleDraft();
+  });
+  document.getElementById('build-form').addEventListener('input', scheduleDraft);
+  document.getElementById('build-form').addEventListener('change', scheduleDraft);
+  window.addEventListener('online', () => { if (draftChanges !== draftSaved) persistDraft(); });
+  window.addEventListener('beforeunload', event => {
+    if (!leaving && (draftChanges !== draftSaved || (editDirty && dialog.open))) { event.preventDefault(); event.returnValue = ''; }
+  });
+  document.querySelectorAll('a[href*="/accounts/login/"], a[href*="/accounts/signup/"], #new-route').forEach(link => {
+    link.addEventListener('click', async event => {
+      if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || (!selected.length && draftChanges === draftSaved)) return;
+      event.preventDefault();
+      if (await persistDraft()) { leaving = true; location.assign(link.href); }
+    });
+  });
 })();

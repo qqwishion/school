@@ -1,21 +1,25 @@
 import csv
 from pathlib import Path
+from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
-from django.db import transaction
-from django.db.models import Count
+from django.db import transaction, connection
+from django.db.models import Count, Q, F, Func, IntegerField, prefetch_related_objects
+from django.db.models.functions import Collate, Lower
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.clickjacking import xframe_options_sameorigin
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_POST, require_GET
 
 from .forms import AssessmentForm, AnswersForm, JoinForm, QuestionFormSet, ReviewForm, RoomForm, MediaFilterForm
-from .models import Answer, Assessment, Attempt, Question, Room
+from .models import Answer, Assessment, Attempt, Question, Room, AssessmentFolder
+from .drafts import claim_guest_draft
+from .insights import room_summary
 from .services import finish_attempt
 from .studio_views import player_rows
 
@@ -41,9 +45,46 @@ def dashboard(request):
     if not request.user.is_authenticated:
         return render(request, 'assessments/welcome.html', {
             'shared_count': Assessment.objects.filter(is_shared=True).count()})
-    items = Assessment.objects.filter(owner=request.user).annotate(question_count=Count('questions', distinct=True))
-    return render(request, 'assessments/dashboard.html', {'items': items,
-        'work_count': items.count(), 'shared_count': items.filter(is_shared=True).count(),
+    claim_guest_draft(request)
+    all_items = Assessment.objects.filter(owner=request.user)
+    items = all_items.select_related('folder').annotate(question_count=Count('questions', distinct=True))
+    query = request.GET.get('q','').strip()[:150]
+    if query:
+        if connection.vendor == 'postgresql':
+            items = items.alias(
+                search_title=Lower(Collate('title', 'und-x-icu')),
+                search_subject=Lower(Collate('subject', 'und-x-icu')),
+                search_grade=Lower(Collate('grade', 'und-x-icu')),
+            ).filter(Q(search_title__contains=query.lower()) |
+                     Q(search_subject__contains=query.lower()) |
+                     Q(search_grade__contains=query.lower()))
+        else:
+            matches = [pk for pk,title,subject,grade in all_items.values_list('pk','title','subject','grade')
+                if query.casefold() in f'{title} {subject} {grade}'.casefold()]
+            items = items.filter(pk__in=matches)
+    folders = request.user.assessment_folders.annotate(work_count=Count('works'))
+    folder_id = request.GET.get('folder','')
+    selected_folder = None
+    if folder_id == 'none':
+        items = items.filter(folder__isnull=True)
+    elif folder_id:
+        if not folder_id.isdecimal():
+            raise Http404
+        selected_folder = get_object_or_404(folders,pk=folder_id)
+        items = items.filter(folder=selected_folder)
+    tabs = [{'name':'Все работы','url':reverse('assessments')+('?' + urlencode({'q':query}) if query else ''),'active':not folder_id},
+        {'name':'Без папки','url':'?'+urlencode({'q':query,'folder':'none'}),'active':folder_id=='none'}]
+    tabs.extend({'name':folder.name,'url':'?'+urlencode({'q':query,'folder':folder.pk}),
+        'active':str(folder.pk)==folder_id,'count':folder.work_count} for folder in folders)
+    page = Paginator(items,12).get_page(request.GET.get('page'))
+    drafts = request.user.studio_drafts.annotate(draft_title=F('payload__title'),
+        task_count=Func(F('payload__tasks'),function='jsonb_array_length' if connection.vendor=='postgresql' else 'json_array_length',
+            output_field=IntegerField())).defer('payload')
+    return render(request, 'assessments/dashboard.html', {'items':page.object_list,'page_obj':page,
+        'workspace_query':urlencode({'q':query,'folder':folder_id}),'query':query,
+        'folder_tabs':tabs, 'selected_folder':selected_folder,'folder_filter':folder_id,
+        'drafts':drafts, 'filtered_count':items.count(),
+        'work_count':all_items.count(), 'shared_count':all_items.filter(is_shared=True).count(),
         'open_count': Room.objects.filter(assessment__owner=request.user, is_open=True).count()})
 
 
@@ -136,7 +177,9 @@ def edit(request, pk=None):
 @never_cache
 def overview(request, pk):
     item = owned(request, pk)
-    return render(request, 'assessments/detail.html', {'item': item, 'room_form': RoomForm(), 'rooms': item.rooms.all()})
+    prefetch_related_objects([item], 'questions')
+    return render(request, 'assessments/detail.html', {'item': item, 'room_form': RoomForm(), 'rooms': item.rooms.all(),
+        'folders':request.user.assessment_folders.all()})
 
 
 @login_required
@@ -149,7 +192,8 @@ def copy_assessment(request, pk):
         copy = Assessment.objects.create(owner=request.user, title=(original.title[:140] + ' · копия'),
             subject=original.subject, grade=original.grade, duration=original.duration,
             instructions=original.instructions, file=original.file.name,
-            presentation=original.presentation, untimed=original.untimed)
+            presentation=original.presentation, untimed=original.untimed,
+            folder=original.folder if original.owner_id==request.user.pk else None)
         Question.objects.bulk_create([Question(assessment=copy, order=q.order, prompt=q.prompt,
             kind=q.kind, options=q.options, correct_answer=q.correct_answer, points=q.points, scene=q.scene, hint=q.hint)
             for q in original.questions.all()])
@@ -217,7 +261,8 @@ def work(request, pk):
         if not attempt.submitted_at and attempt.expired:
             finish_attempt(attempt)
         if attempt.submitted_at:
-            return render(request, 'assessments/submitted.html', {'attempt': attempt})
+            return render(request, 'assessments/submitted.html', {'attempt': attempt,
+                'answered_count':attempt.answers.exclude(text='').count(),'question_total':room.assessment.questions.count()})
         initial = {f'q_{a.question_id}': a.text for a in attempt.answers.all()}
         form = AnswersForm(request.POST if request.method == 'POST' else None,
             questions=list(room.assessment.questions.all()), initial=initial, journey=room.assessment.presentation == 'journey')
@@ -265,9 +310,22 @@ def room(request, pk):
         room = owned_room(request, pk, lock=True)
         finalize_expired(room)
     attempts = list(room.attempts.prefetch_related('answers'))
-    return render(request, 'assessments/room.html', {'room': room, 'attempts': attempts,
+    prefetch_related_objects([room.assessment], 'questions')
+    return render(request, 'assessments/room.html', {'room': room, 'attempts': attempts, 'summary':room_summary(room,attempts),
         'submitted_count': sum(a.submitted_at is not None for a in attempts),
         'join_url': request.build_absolute_uri(reverse('assessment_join')) + '?code=' + room.code})
+
+
+@login_required
+@require_GET
+@never_cache
+def room_state(request, pk):
+    with transaction.atomic():
+        current_room = owned_room(request,pk,lock=True)
+        finalize_expired(current_room)
+    attempts = list(current_room.attempts.prefetch_related('answers'))
+    prefetch_related_objects([current_room.assessment], 'questions')
+    return JsonResponse(room_summary(current_room,attempts))
 
 
 @login_required

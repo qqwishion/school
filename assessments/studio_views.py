@@ -1,12 +1,13 @@
 import json
 import uuid
 from io import BytesIO
+from urllib.parse import urlencode
 
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.http import FileResponse, Http404, JsonResponse
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import get_object_or_404, render, redirect
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
@@ -14,7 +15,8 @@ from django.views.decorators.http import require_POST
 from library.models import User
 from .documents import example_docx, read_docx
 from .forms import AnswersForm, AssessmentForm, QuestionForm
-from .models import Assessment, Question
+from .models import Assessment, Question, StudioDraft, AssessmentFolder
+from .drafts import claim_guest_draft, accessible_drafts, get_draft, draft_data
 from .services import answer_matches
 from .task_bank import TASKS, BANK, SUBJECTS, question_data
 
@@ -51,7 +53,29 @@ def json_payload(request):
 
 @never_cache
 def studio(request):
-    return render(request, 'assessments/studio.html', {'bank': TASKS, 'bank_count': len(TASKS), 'subjects': SUBJECTS})
+    if not request.user.is_authenticated and not request.session.session_key:
+        request.session.create()
+    if request.GET.get('new') == '1' and not request.user.is_authenticated and accessible_drafts(request).exists():
+        return redirect(reverse('login')+'?'+urlencode({'next':request.get_full_path()}))
+    claim_guest_draft(request)
+    draft = None
+    if request.GET.get('new') != '1':
+        draft_id = request.GET.get('draft') or request.session.get('studio_current_draft')
+        if request.GET.get('draft'):
+            draft = get_draft(request, draft_id)
+        elif draft_id:
+            draft = accessible_drafts(request).filter(pk=draft_id).first()
+        if draft is None:
+            draft = accessible_drafts(request).first()
+    else:
+        request.session.pop('studio_current_draft', None)
+    if draft:
+        request.session['studio_current_draft'] = str(draft.pk)
+        if not request.user.is_authenticated:
+            request.session['studio_guest_draft'] = str(draft.pk)
+    return render(request, 'assessments/studio.html', {'bank': TASKS, 'bank_count': len(TASKS), 'subjects': SUBJECTS,
+        'initial_draft': draft_data(draft) if draft else None,
+        'folders': request.user.assessment_folders.all() if request.user.is_authenticated else []})
 
 
 @login_required
@@ -79,7 +103,8 @@ def word_example(request):
 def build(request):
     try:
         data = json_payload(request)
-        key = uuid.UUID(str(data.get('creation_key', '')))
+        claim_guest_draft(request)
+        key = uuid.UUID(str(data.get('draft_id') or data.get('creation_key', '')))
         tasks = data.get('tasks')
         if not isinstance(tasks, list) or not 1 <= len(tasks) <= 100:
             raise ValidationError('Выберите от 1 до 100 заданий.')
@@ -121,14 +146,27 @@ def build(request):
                     raise ValidationError('Ключ сохранения уже использован. Обновите страницу.')
                 item = existing
             else:
+                draft = get_draft(request, data['draft_id'], lock=True) if data.get('draft_id') else None
+                if draft and (type(data.get('draft_revision')) is not int or data['draft_revision'] != draft.revision):
+                    return JsonResponse({'error': 'Черновик изменён в другом окне. Обновите страницу перед сохранением.', 'conflict': True}, status=409)
                 item = form.save(commit=False)
                 item.owner = request.user
+                folder_id = data.get('folder')
+                if folder_id not in (None, ''):
+                    if type(folder_id) is not int:
+                        raise ValidationError('Выберите папку из списка.')
+                    item.folder = get_object_or_404(AssessmentFolder, pk=folder_id, owner=request.user)
                 item.creation_key = key
                 item.save()
                 for index, question in enumerate(questions):
                     question.assessment = item
                     question.order = index
                 Question.objects.bulk_create(questions)
+                if draft:
+                    completed_draft_id = str(draft.pk)
+                    draft.delete()
+                    if request.session.get('studio_current_draft') == completed_draft_id:
+                        request.session.pop('studio_current_draft', None)
         return JsonResponse({'url': reverse('assessment_detail', args=[item.pk]), 'preview_url': reverse('assessment_preview', args=[item.pk])})
     except IntegrityError:
         return JsonResponse({'error': 'Ключ сохранения уже использован. Обновите страницу.'}, status=409)

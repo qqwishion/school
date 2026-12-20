@@ -8,7 +8,7 @@ from django.forms import BaseInlineFormSet, inlineformset_factory
 from django.core.files.uploadedfile import UploadedFile
 
 from library.validators import inspect_file
-from .models import Assessment, Question, Room
+from .models import Assessment, Question, Room, AssessmentFolder
 from .documents import inspect_docx
 from .validators import validate_scene
 
@@ -47,13 +47,18 @@ class AssessmentForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         # Existing open forms may be submitted after an application upgrade.
         self.fields['presentation'].required = False
+        owner_id = self.instance.owner_id
+        self.fields['folder'].queryset = AssessmentFolder.objects.filter(owner_id=owner_id) if owner_id else AssessmentFolder.objects.none()
 
     def clean_presentation(self):
         return self.cleaned_data.get('presentation') or self.instance.presentation or 'classic'
 
+    def clean_folder(self):
+        return self.cleaned_data.get('folder') if 'folder' in self.data else self.instance.folder
+
     class Meta:
         model = Assessment
-        fields = ['title', 'subject', 'grade', 'duration', 'untimed', 'presentation', 'instructions', 'file', 'is_shared']
+        fields = ['title', 'folder', 'subject', 'grade', 'duration', 'untimed', 'presentation', 'instructions', 'file', 'is_shared']
         widgets = {'instructions': forms.Textarea(attrs={'rows': 3}),
                    'file': PrivateFileInput(attrs={'accept': '.pdf,.docx,.pptx,.png,.jpg,.jpeg'})}
         help_texts = {'file': 'PDF, DOCX, PPTX или изображение, до 20 МБ. Файл сохранится на сайте и будет доступен с других устройств.',
@@ -150,6 +155,14 @@ class JoinForm(forms.Form):
         return self.cleaned_data['code'].strip().upper()
 
 
+def order_options(question):
+    options = question.choices.copy()
+    random.Random(str(question.pk)).shuffle(options)
+    if '\n'.join(options) == question.correct_answer.strip():
+        options = options[1:] + options[:1]
+    return options
+
+
 class AnswersForm(forms.Form):
     def __init__(self, *args, questions, journey=False, **kwargs):
         super().__init__(*args, **kwargs)
@@ -160,10 +173,7 @@ class AnswersForm(forms.Form):
                     [('', 'Выберите ответ')] + [(s, s) for s in question.choices]),
                     widget=forms.RadioSelect if journey else forms.Select)
             elif question.kind == 'order':
-                options = question.choices.copy()
-                random.Random(str(question.pk)).shuffle(options)
-                if '\n'.join(options) == question.correct_answer.strip():
-                    options = options[1:] + options[:1]
+                options = order_options(question)
                 field = forms.CharField(max_length=10000, widget=forms.Textarea(attrs={
                     'rows': len(options), 'data-order-options': json.dumps(options, ensure_ascii=False)}))
             else:

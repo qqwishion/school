@@ -7,15 +7,28 @@
   const next = document.getElementById('next-step'), previous = document.getElementById('previous-step');
   const finishActions = shell.querySelector('.player-finish-actions'), review = document.getElementById('player-review');
   const motion = document.getElementById('player-motion'), large = document.getElementById('player-large');
+  const focusMode = document.getElementById('player-focus');
   const systemMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-  let current = 0, reviewing = false;
-  motion.checked = systemMotion.matches;
-  function settings() {
+  let current = 0, reviewing = false, preferences = {};
+  try { preferences = JSON.parse(localStorage.getItem('orbita-player-settings') || '{}') || {}; } catch (_) {}
+  motion.checked = systemMotion.matches || preferences.motionOff === true;
+  motion.disabled = systemMotion.matches;
+  large.checked = preferences.largeType === true;
+  focusMode.checked = preferences.focus === true;
+  function settings(save = false) {
     shell.classList.toggle('motion-off', motion.checked || systemMotion.matches);
     shell.classList.toggle('large-type', large.checked);
+    document.body.classList.toggle('player-focus-mode', focusMode.checked);
+    motion.title = systemMotion.matches ? 'Анимация отключена в настройках устройства' : '';
     if (motion.checked || systemMotion.matches) window.OrbitaWidgets.stopMotion();
+    if (save) {
+      preferences = {motionOff: systemMotion.matches ? preferences.motionOff === true : motion.checked, largeType: large.checked, focus: focusMode.checked};
+      try { localStorage.setItem('orbita-player-settings', JSON.stringify(preferences)); } catch (_) {}
+    }
   }
-  motion.addEventListener('change', settings); large.addEventListener('change', settings); systemMotion.addEventListener('change', settings); settings();
+  [motion, large, focusMode].forEach(control => control.addEventListener('change', () => settings(true)));
+  systemMotion.addEventListener('change', () => { motion.checked = systemMotion.matches || preferences.motionOff === true; motion.disabled = systemMotion.matches; settings(); });
+  settings(); shell.querySelector('.player-settings').hidden = false;
   shell.querySelector('.player-progress').hidden = false;
   shell.querySelector('.player-navigation').hidden = false;
   shell.querySelectorAll('.demo-check').forEach(button => button.hidden = false);
@@ -38,9 +51,18 @@
       button.setAttribute('aria-label', `Задание ${index + 1}${filled ? ', ответ выбран' : ', пока без ответа'}`);
     });
   }
-  function stopReading() { if ('speechSynthesis' in window) speechSynthesis.cancel(); }
+  let readingSequence = 0;
+  function stopReading() {
+    readingSequence++;
+    if ('speechSynthesis' in window) speechSynthesis.cancel();
+    const reader = document.getElementById('read-task'); reader.setAttribute('aria-pressed', 'false');
+    reader.querySelector('.read-label').textContent = 'Прочитать задание';
+  }
+  function rememberStep(value) {
+    if (form.id === 'work-form') try { sessionStorage.setItem('orbita-step:' + location.pathname, String(value)); } catch (_) {}
+  }
   function show(index, focus = true) {
-    stopReading(); current = index; reviewing = false;
+    stopReading(); current = index; reviewing = false; rememberStep(index);
     questions.forEach((question, position) => question.hidden = position !== index);
     review.hidden = true; finishActions.hidden = true; shell.querySelector('.player-navigation').hidden = false;
     buttons.forEach((button, position) => { if (position === index) button.setAttribute('aria-current', 'step'); else button.removeAttribute('aria-current'); });
@@ -51,7 +73,7 @@
     updateProgress();
   }
   function showReview() {
-    stopReading(); reviewing = true; questions.forEach(question => question.hidden = true); review.hidden = false; finishActions.hidden = false; shell.querySelector('.player-navigation').hidden = true;
+    stopReading(); reviewing = true; rememberStep('review'); questions.forEach(question => question.hidden = true); review.hidden = false; finishActions.hidden = false; shell.querySelector('.player-navigation').hidden = true;
     const count = questions.filter(question => answer(question)).length;
     document.getElementById('review-summary').textContent = `Есть ответы на ${count} из ${questions.length} заданий.${count < questions.length ? ' Можно вернуться к пропущенным или закончить так.' : ' Можно вернуться к любому шагу.'}`;
     const links = document.getElementById('review-links'); links.replaceChildren();
@@ -97,14 +119,36 @@
   if ('speechSynthesis' in window && 'SpeechSynthesisUtterance' in window) {
     readButton.hidden = false;
     readButton.addEventListener('click', () => {
+      if (speechSynthesis.speaking) { stopReading(); return; }
       stopReading();
-      const text = reviewing ? document.getElementById('review-summary').textContent : questions[current].querySelector('h2').textContent;
+      const sequence = readingSequence;
+      const question = questions[current];
+      const choices = [...question.querySelectorAll('.journey-answer label, .order-list li > span')].map(label => label.textContent.trim());
+      const text = reviewing ? document.getElementById('review-summary').textContent : question.querySelector('h2').textContent
+        + (choices.length ? '. Варианты: ' + choices.join('. ') : '');
       const utterance = new SpeechSynthesisUtterance(text); utterance.lang = 'ru-RU'; utterance.rate = .85;
-      utterance.onerror = () => { readButton.textContent = 'Озвучивание недоступно'; };
+      const voices = speechSynthesis.getVoices().filter(voice => /^ru([-_]|$)/i.test(voice.lang));
+      utterance.voice = voices.find(voice => voice.localService) || voices[0] || null;
+      utterance.onend = () => { if (sequence === readingSequence) stopReading(); };
+      utterance.onerror = event => {
+        if (sequence !== readingSequence) return;
+        stopReading();
+        if (!['canceled', 'interrupted'].includes(event.error)) readButton.querySelector('.read-label').textContent = 'Озвучивание недоступно';
+      };
+      readButton.setAttribute('aria-pressed', 'true'); readButton.querySelector('.read-label').textContent = 'Остановить чтение';
       speechSynthesis.speak(utterance);
     });
     window.addEventListener('pagehide', stopReading);
   }
   const firstError = questions.findIndex(question => question.querySelector('.form-errors')?.textContent.trim());
-  show(firstError >= 0 ? firstError : 0, false);
+  let previousStep;
+  if (form.id === 'work-form') try { previousStep = sessionStorage.getItem('orbita-step:' + location.pathname); } catch (_) {}
+  const step = Number(previousStep);
+  if (firstError >= 0) show(firstError, false);
+  else if (previousStep === 'review') showReview();
+  else {
+    const unanswered = questions.findIndex(question => !answer(question));
+    show(previousStep !== null && previousStep !== undefined && Number.isInteger(step) && step >= 0 && step < questions.length
+      ? step : unanswered >= 0 ? unanswered : 0, false);
+  }
 })();

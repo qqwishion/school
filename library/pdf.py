@@ -10,7 +10,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, HRFlowable
 
 
-def make_pdf(material):
+def cyrillic_font():
     font_paths = [Path(settings.BASE_DIR) / 'assets' / 'DejaVuSans.ttf',
                   Path('C:/Windows/Fonts/arial.ttf'), Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')]
     font = next((p for p in font_paths if p.exists()), None)
@@ -18,6 +18,11 @@ def make_pdf(material):
         raise RuntimeError('Install DejaVu Sans or set up assets/DejaVuSans.ttf for Cyrillic PDF.')
     if 'Shag' not in pdfmetrics.getRegisteredFontNames():
         pdfmetrics.registerFont(TTFont('Shag', str(font)))
+    return 'Shag'
+
+
+def make_pdf(material):
+    cyrillic_font()
     styles = getSampleStyleSheet()
     styles.add(ParagraphStyle(name='ShagBody', fontName='Shag', fontSize=12, leading=19, spaceAfter=10))
     styles.add(ParagraphStyle(name='ShagTitle', fontName='Shag', fontSize=23, leading=31, spaceAfter=16, textColor=colors.HexColor('#203e36')))

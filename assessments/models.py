@@ -15,8 +15,41 @@ def room_code():
     return ''.join(secrets.choice('ABCDEFGHJKLMNPQRSTUVWXYZ23456789') for _ in range(8))
 
 
+class AssessmentFolder(models.Model):
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='assessment_folders')
+    name = models.CharField('Название папки', max_length=60)
+    name_key = models.CharField(max_length=120, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['name_key', 'pk']
+        constraints = [models.UniqueConstraint(fields=['owner', 'name_key'], name='unique_owner_folder_name')]
+
+    def save(self, *args, **kwargs):
+        self.name = ' '.join(self.name.split())
+        self.name_key = self.name.casefold()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.name
+
+
+class StudioDraft(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, null=True, blank=True, related_name='studio_drafts')
+    guest_session = models.CharField(max_length=40,null=True,blank=True,unique=True,editable=False)
+    payload = models.JSONField(default=dict)
+    revision = models.PositiveIntegerField(default=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True, db_index=True)
+
+    class Meta:
+        ordering = ['-updated_at']
+
+
 class Assessment(models.Model):
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    folder = models.ForeignKey(AssessmentFolder, on_delete=models.SET_NULL, null=True, blank=True, related_name='works', verbose_name='Папка')
     title = models.CharField('Название контрольной', max_length=150)
     subject = models.CharField('Предмет', max_length=80)
     grade = models.CharField('Класс / уровень', max_length=40)
@@ -37,6 +70,12 @@ class Assessment(models.Model):
 
     def __str__(self):
         return self.title
+
+    def clean(self):
+        super().clean()
+        if self.folder_id and self.owner_id and self.folder.owner_id != self.owner_id:
+            from django.core.exceptions import ValidationError
+            raise ValidationError({'folder': 'Выберите папку из своего кабинета.'})
 
     @property
     def max_score(self):
