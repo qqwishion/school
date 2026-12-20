@@ -1,0 +1,11 @@
+[Unit]
+Description=Back up Orbita PostgreSQL and private uploads
+After=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/orbita-backup
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+TimeoutStartSec=900

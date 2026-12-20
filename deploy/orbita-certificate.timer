@@ -1,0 +1,10 @@
+[Unit]
+Description=Retry initial Orbita certificate issuance
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+Unit=orbita-certificate.service
+
+[Install]
+WantedBy=timers.target

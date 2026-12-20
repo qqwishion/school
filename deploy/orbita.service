@@ -1,0 +1,32 @@
+[Unit]
+Description=Orbita learning workshop
+After=network.target postgresql.service
+Wants=postgresql.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=orbita
+Group=orbita
+WorkingDirectory=/srv/orbita/current
+EnvironmentFile=/etc/orbita/orbita.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/srv/orbita/current/.venv/bin/python -m deploy.serve
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/orbita/media
+MemoryHigh=320M
+MemoryMax=448M
+TasksMax=64
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target
