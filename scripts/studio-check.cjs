@@ -33,6 +33,7 @@ const assert = (value, message) => { if (!value) throw new Error(message); };
   await guest.goto(base + '/assessments/demo/');
   const first = guest.locator('.journey-question').first();
   await first.locator('.scene-replay').click();
+  await first.locator('.visual-scene.scene-played').waitFor();
   assert(await first.locator('.visual-scene').evaluate(el => el.classList.contains('scene-played')), 'Scene joins groups');
   assert(await first.locator('.scene-object').count() === 5, 'Scene reflects task numbers');
   await first.locator('.scene-object').first().click();

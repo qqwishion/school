@@ -275,3 +275,15 @@ class WorkspaceTests(TestCase):
         stranger = Client()
         stranger.force_login(self.other)
         self.assertEqual(self.save_draft(stranger,creation_key=creation_key).status_code,404)
+
+    def test_cabinet_pages_do_not_repeat_works_with_the_same_creation_time(self):
+        created = Assessment.objects.bulk_create([
+            Assessment(owner=self.owner,title=f'Page item {index}',subject='Math',grade='1',duration=40)
+            for index in range(14)])
+        Assessment.objects.filter(owner=self.owner).update(created_at=timezone.now())
+        first = list(self.client.get(reverse('assessments')).context['items'])
+        second = list(self.client.get(reverse('assessments'),{'page':'2'}).context['items'])
+        self.assertEqual(len(first),12)
+        self.assertEqual(len(second),3)
+        self.assertEqual(len({item.pk for item in first+second}),15)
+        self.assertEqual(first[0].pk,created[-1].pk)

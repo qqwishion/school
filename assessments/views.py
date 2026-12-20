@@ -76,7 +76,7 @@ def dashboard(request):
         {'name':'Без папки','url':'?'+urlencode({'q':query,'folder':'none'}),'active':folder_id=='none'}]
     tabs.extend({'name':folder.name,'url':'?'+urlencode({'q':query,'folder':folder.pk}),
         'active':str(folder.pk)==folder_id,'count':folder.work_count} for folder in folders)
-    page = Paginator(items,12).get_page(request.GET.get('page'))
+    page = Paginator(items.order_by('-created_at','-pk'),12).get_page(request.GET.get('page'))
     drafts = request.user.studio_drafts.annotate(draft_title=F('payload__title'),
         task_count=Func(F('payload__tasks'),function='jsonb_array_length' if connection.vendor=='postgresql' else 'json_array_length',
             output_field=IntegerField())).defer('payload')
