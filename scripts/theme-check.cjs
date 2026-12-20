@@ -35,7 +35,7 @@ const fs = require('fs');
       await page.goto(base+path);
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`No overflow: ${width} ${path}`);
       const bg=await page.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor);
-      assert(bg==='rgb(16, 22, 19)',`Dark background: ${path}`);
+      assert(bg==='rgb(18, 40, 42)',`Dark background: ${path}`);
     }
   }
   await page.setViewportSize({width:360,height:800});

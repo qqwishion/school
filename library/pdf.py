@@ -24,11 +24,11 @@ def make_pdf(material):
     styles.add(ParagraphStyle(name='ShagSmall', fontName='Shag', fontSize=9, leading=13, spaceAfter=10))
     output = BytesIO()
     doc = SimpleDocTemplate(output, pagesize=A4, rightMargin=45, leftMargin=45, topMargin=40, bottomMargin=40,
-                            title=material.title, author='Шаг — демонстрационная библиотека')
+                            title=material.title, author='Орбита — демонстрационная библиотека')
     story = []
     def add(text, style='ShagBody'):
         story.append(Paragraph(escape(text).replace('\n', '<br/>'), styles[style]))
-    add('ШАГ / ' + str(material.direction), 'ShagSmall')
+    add('ОРБИТА / ' + str(material.direction), 'ShagSmall')
     add(material.title, 'ShagTitle')
     add(f'{material.get_age_display()} · {material.get_level_display()} · {material.duration} минут', 'ShagSmall')
     add('Демонстрационный пример. Ожидает содержательной проверки педагогом.', 'ShagSmall')

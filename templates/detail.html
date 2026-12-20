@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}{{ material.title }} · Шаг{% endblock %}
+{% block title %}{{ material.title }} · Орбита{% endblock %}
 {% block content %}<a class="back-link" href="{{ back }}">← Вернуться к материалам</a>
 <article class="detail theme-{{ material.direction.slug }}"><header class="detail-heading"><p class="eyebrow">{{ material.direction.name }} / {{ material.get_format_display }}</p><h1>{{ material.title }}</h1><p class="detail-goal">{{ material.goal }}</p><div class="detail-tags"><span>{{ material.get_age_display }}</span><span>{{ material.get_level_display }}</span><span>◷ {{ material.duration }} минут</span></div></header>
 {% if material.status == 'demo' %}<p class="notice">Демонстрационное авторское задание. Не прошло проверку педагогом; перед занятием оцените его пригодность.</p>{% elif material.status == 'draft' %}<p class="notice">Черновик. Эта страница доступна только сотрудникам.</p>{% endif %}

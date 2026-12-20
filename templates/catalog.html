@@ -1,8 +1,9 @@
 {% extends 'base.html' %}
-{% block title %}{% if only_favorites %}Избранное{% else %}Каталог материалов{% endif %} · Шаг{% endblock %}
+{% block title %}{% if only_favorites %}Избранное{% else %}Каталог материалов{% endif %} · Орбита{% endblock %}
 {% block content %}
 <header class="catalog-intro"><div><h1 id="catalog-heading">{% if only_favorites %}Избранное{% else %}Материалы для занятий{% endif %}</h1><p>{% if only_favorites %}Задания, которые вы сохранили. Доступны после входа на любом устройстве.{% else %}Рабочие листы и задания по чтению, письму, счёту и другим навыкам.{% endif %}</p></div><p class="catalog-age">Для детей 5–10 лет<br><span>Занятия до 15 минут</span></p></header>
 <section class="library-section" aria-labelledby="catalog-heading">
+<p class="help">Собираете работу для начальной школы? В <a href="{% url 'assessment_studio' %}">мастерской {{ task_bank_count }} заданий</a> с ответами и наглядными сценами.</p>
 <nav class="direction-tabs" aria-label="Быстрый выбор направления">{% for tab in direction_tabs %}<a class="direction-tab {% if tab.active %}is-active{% endif %}" href="{{ tab.url }}#catalog-heading" {% if tab.active %}aria-current="true"{% endif %}>{{ tab.name }}</a>{% endfor %}</nav>
 <form method="get" class="filter-form" id="filters-form"><div class="search-line"><div class="search-field"><label class="sr-only" for="id_q">Поиск по библиотеке</label><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>{{ form.q }}</div><button class="primary" type="submit">Найти</button><button class="mobile-filter secondary" type="button" aria-expanded="false" aria-controls="filter-fields">Фильтры</button></div>
 <div class="filter-fields" id="filter-fields">{% for field in form %}{% if field.name != 'q' and field.name != 'sort' %}<div class="field">{{ field.label_tag }}{{ field }}</div>{% endif %}{% endfor %}<button class="apply-filter secondary" type="submit">Применить</button></div>

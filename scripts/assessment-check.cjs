@@ -34,10 +34,15 @@ function samplePdf() {
   await page.goto(base + '/accounts/signup/?next=/assessments/');
   await page.locator('#id_first_name').fill('Учитель тест');
   await page.locator('#id_email').fill(email);
-  await page.locator('#id_password1').fill('Assessment-browser-test-923!');
-  await page.locator('#id_password2').fill('Assessment-browser-test-923!');
+  await page.locator('#id_password1').fill('Granite!Willow927$Lantern');
+  await page.locator('#id_password2').fill('Granite!Willow927$Lantern');
   await page.getByRole('button', {name: 'Создать аккаунт'}).click();
-  await page.waitForURL(base + '/assessments/');
+  try { await page.waitForURL(base + '/assessments/'); }
+  catch (error) {
+    console.log('Registration check:', page.url(), await page.locator('.form-errors').allTextContents());
+    await page.screenshot({path: 'artifacts/assessment-registration-failure.png', fullPage: true});
+    throw error;
+  }
   await page.getByRole('link', {name: '+ Создать контрольную', exact: true}).click();
   await page.locator('#id_title').fill('Дроби и проценты');
   await page.locator('#id_subject').fill('Математика');

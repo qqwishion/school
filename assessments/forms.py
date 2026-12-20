@@ -1,5 +1,6 @@
 from pathlib import Path
-from zipfile import BadZipFile, ZipFile
+import json
+import random
 
 from django import forms
 from django.core.exceptions import ValidationError
@@ -8,37 +9,58 @@ from django.core.files.uploadedfile import UploadedFile
 
 from library.validators import inspect_file
 from .models import Assessment, Question, Room
+from .documents import inspect_docx
+from .validators import validate_scene
 
 
 def validate_assessment_file(file):
     if Path(file.name).suffix.lower() != '.docx':
         inspect_file(file)
         return
-    if not 0 < file.size <= 20 * 1024 * 1024:
-        raise ValidationError('Файл должен быть непустым и не больше 20 МБ.')
-    try:
-        with ZipFile(file) as archive:
-            names = archive.namelist()
-            if '[Content_Types].xml' not in names or 'word/document.xml' not in names or any('vbaproject' in n.lower() for n in names):
-                raise ValidationError('Некорректный DOCX или документ содержит макросы.')
-    except (BadZipFile, OSError, ValueError) as exc:
-        raise ValidationError('Файл DOCX повреждён.') from exc
-    finally:
-        file.seek(0)
+    inspect_docx(file)
 
 
 class PrivateFileInput(forms.ClearableFileInput):
     template_name = 'assessments/file_widget.html'
 
 
+class MediaFilterForm(forms.Form):
+    q = forms.CharField(label='Поиск по медиатеке', required=False, max_length=150,
+        widget=forms.TextInput(attrs={'type': 'search', 'placeholder': 'Название, предмет или класс'}))
+    subject = forms.ChoiceField(label='Предмет', required=False)
+    grade = forms.ChoiceField(label='Класс / уровень', required=False)
+    format = forms.ChoiceField(label='Содержание', required=False,
+        choices=[('', 'Все работы'), ('file', 'С готовым файлом'), ('online', 'С вопросами онлайн')])
+    sort = forms.ChoiceField(label='Порядок', required=False,
+        choices=[('', 'Сначала новые'), ('title', 'По названию')])
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        shared = Assessment.objects.filter(is_shared=True)
+        for field, label in [('subject', 'Все предметы'), ('grade', 'Все классы')]:
+            values = shared.order_by(field).values_list(field, flat=True).distinct()
+            self.fields[field].choices = [('', label)] + [(value, value) for value in values]
+
+
 class AssessmentForm(forms.ModelForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Existing open forms may be submitted after an application upgrade.
+        self.fields['presentation'].required = False
+
+    def clean_presentation(self):
+        return self.cleaned_data.get('presentation') or self.instance.presentation or 'classic'
+
     class Meta:
         model = Assessment
-        fields = ['title', 'subject', 'grade', 'duration', 'instructions', 'file']
+        fields = ['title', 'subject', 'grade', 'duration', 'untimed', 'presentation', 'instructions', 'file', 'is_shared']
         widgets = {'instructions': forms.Textarea(attrs={'rows': 3}),
                    'file': PrivateFileInput(attrs={'accept': '.pdf,.docx,.pptx,.png,.jpg,.jpeg'})}
-        help_texts = {'file': 'PDF, DOCX, PPTX или изображение, до 20 МБ. PDF можно читать прямо на странице работы.',
-                      'instructions': 'Объясните порядок выполнения и разрешённые материалы.'}
+        help_texts = {'file': 'PDF, DOCX, PPTX или изображение, до 20 МБ. Файл сохранится на сайте и будет доступен с других устройств.',
+                      'is_shared': 'Другие учителя смогут просматривать файл и копировать задания с ключами в свой кабинет. Публикуйте свои материалы без персональных данных учеников.',
+                      'instructions': 'Объясните порядок выполнения и разрешённые материалы.',
+                      'untimed': 'Работа останется открытой, пока ученик не сдаст её или вы не завершите проведение.',
+                      'presentation': 'Маршрут показывает одно задание за раз. Ученик может вернуться к предыдущему.'}
 
     def clean_file(self):
         file = self.cleaned_data.get('file')
@@ -48,24 +70,54 @@ class AssessmentForm(forms.ModelForm):
 
 
 class QuestionForm(forms.ModelForm):
+    visual_kind = forms.ChoiceField(label='Наглядный показ', required=False, choices=[('', 'Без сцены'),
+        ('count', 'Счёт предметов'), ('addition', 'Собрать две группы'), ('takeaway', 'Убрать часть предметов'), ('compare', 'Сравнить группы')])
+    visual_left = forms.IntegerField(label='Предметов в первой группе', min_value=1, max_value=12, required=False)
+    visual_right = forms.IntegerField(label='Предметов во второй группе / убрать', min_value=0, max_value=12, required=False)
+    visual_symbol = forms.ChoiceField(label='Предметы', required=False, choices=[('', 'По умолчанию: звёзды'), ('star', 'Звёзды'), ('block', 'Фишки'), ('apple', 'Яблоки')])
+
     class Meta:
         model = Question
-        fields = ['prompt', 'kind', 'options', 'correct_answer', 'points']
-        widgets = {'prompt': forms.Textarea(attrs={'rows': 2}), 'options': forms.Textarea(attrs={'rows': 3})}
-        help_texts = {'correct_answer': 'Для выбора ответа укажите полный текст одного варианта. Для короткого ответа регистр и лишние пробелы не учитываются.'}
+        fields = ['prompt', 'kind', 'options', 'correct_answer', 'points', 'hint']
+        widgets = {'prompt': forms.Textarea(attrs={'rows': 2}), 'options': forms.Textarea(attrs={'rows': 3}),
+            'correct_answer': forms.Textarea(attrs={'rows': 2})}
+        help_texts = {'correct_answer': 'Для выбора — полный текст варианта. Для порядка — элементы в правильном порядке, каждый с новой строки. Короткий ответ проверяется без учёта регистра и лишних пробелов.'}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        scene = self.instance.scene or {}
+        for field, key in [('visual_kind', 'kind'), ('visual_left', 'left'), ('visual_right', 'right'), ('visual_symbol', 'symbol')]:
+            if key in scene:
+                self.initial[field] = scene[key]
 
     def clean(self):
         data = super().clean()
         kind = data.get('kind')
         correct = data.get('correct_answer', '').strip()
         options = [s.strip() for s in data.get('options', '').splitlines() if s.strip()]
-        if kind in ('short', 'choice') and not correct:
+        if kind in ('short', 'choice', 'order') and not correct:
             self.add_error('correct_answer', 'Укажите ответ для автоматической проверки.')
         if kind == 'choice':
             if len(options) < 2 or len(options) > 10 or len(set(options)) != len(options):
                 self.add_error('options', 'Нужно от 2 до 10 разных вариантов.')
             if correct and correct not in options:
                 self.add_error('correct_answer', 'Ответ должен совпадать с одним из вариантов.')
+        if kind == 'order':
+            ordered = [s.strip() for s in correct.splitlines() if s.strip()]
+            if not 2 <= len(options) <= 10 or len(set(options)) != len(options):
+                self.add_error('options', 'Для порядка нужны от 2 до 10 разных элементов.')
+            if len(ordered) != len(options) or set(ordered) != set(options):
+                self.add_error('correct_answer', 'В ключе должны быть все элементы ровно по одному разу, каждый с новой строки.')
+        scene = {}
+        if data.get('visual_kind'):
+            scene = {'kind': data['visual_kind'], 'left': data.get('visual_left'),
+                'right': 0 if data['visual_kind'] == 'count' else data.get('visual_right'),
+                'symbol': data.get('visual_symbol') or 'star'}
+            try:
+                validate_scene(scene)
+            except ValidationError as exc:
+                self.add_error('visual_kind', exc)
+        self.instance.scene = scene
         return data
 
 
@@ -73,12 +125,12 @@ class QuestionSet(BaseInlineFormSet):
     def clean(self):
         super().clean()
         active = [f for f in self.forms if f.cleaned_data and not f.cleaned_data.get('DELETE')]
-        if not active:
-            raise ValidationError('Добавьте хотя бы один вопрос или поле для ответа на задание из файла.')
+        if not active and not self.instance.file:
+            raise ValidationError('Добавьте хотя бы один вопрос или загрузите файл с заданиями.')
 
 
 QuestionFormSet = inlineformset_factory(Assessment, Question, form=QuestionForm, formset=QuestionSet,
-    extra=0, can_delete=True, min_num=1, max_num=100, validate_max=True)
+    extra=1, can_delete=True, min_num=0, max_num=100, validate_max=True)
 
 
 class RoomForm(forms.ModelForm):
@@ -99,18 +151,42 @@ class JoinForm(forms.Form):
 
 
 class AnswersForm(forms.Form):
-    def __init__(self, *args, questions, **kwargs):
+    def __init__(self, *args, questions, journey=False, **kwargs):
         super().__init__(*args, **kwargs)
+        questions = list(questions)
         for question in questions:
             if question.kind == 'choice':
-                field = forms.ChoiceField(choices=[('', 'Выберите ответ')] + [(s, s) for s in question.choices])
+                field = forms.ChoiceField(choices=([(s, s) for s in question.choices] if journey else
+                    [('', 'Выберите ответ')] + [(s, s) for s in question.choices]),
+                    widget=forms.RadioSelect if journey else forms.Select)
+            elif question.kind == 'order':
+                options = question.choices.copy()
+                random.Random(str(question.pk)).shuffle(options)
+                if '\n'.join(options) == question.correct_answer.strip():
+                    options = options[1:] + options[:1]
+                field = forms.CharField(max_length=10000, widget=forms.Textarea(attrs={
+                    'rows': len(options), 'data-order-options': json.dumps(options, ensure_ascii=False)}))
             else:
                 field = forms.CharField(max_length=10000, widget=forms.Textarea(attrs={'rows': 4})
                     if question.kind == 'text' else forms.TextInput())
             field.required = False
+            if question.kind != 'choice':
+                field.widget.attrs['aria-label'] = question.prompt
             field.label = question.prompt
             field.help_text = f'Максимум баллов: {question.points}'
             self.fields[f'q_{question.pk}'] = field
+        self.questions = {f'q_{question.pk}': question for question in questions}
+
+    def clean(self):
+        data = super().clean()
+        for name, question in self.questions.items():
+            if question.kind == 'order' and data.get(name):
+                ordered = [line.strip() for line in data[name].splitlines() if line.strip()]
+                if len(ordered) != len(question.choices) or set(ordered) != set(question.choices):
+                    self.add_error(name, 'Используйте каждый предложенный элемент ровно один раз.')
+                else:
+                    data[name] = '\n'.join(ordered)
+        return data
 
 
 class ReviewForm(forms.Form):

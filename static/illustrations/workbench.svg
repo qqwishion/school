@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="550" viewBox="0 0 600 550" fill="none">
+<style>
+@media (prefers-reduced-motion: no-preference) {
+ .paper-in { animation: paper-in .8s cubic-bezier(.2,.7,.2,1) .05s both; }
+ .letters-in { animation: letters-in .8s cubic-bezier(.2,.7,.2,1) .14s both; }
+ .tokens-in { animation: tokens-in .65s cubic-bezier(.2,.7,.2,1) .28s both; }
+ .pencil-in { animation: pencil-in .9s cubic-bezier(.2,.7,.2,1) .16s both; }
+ .ruler-in { animation: ruler-in .8s cubic-bezier(.2,.7,.2,1) .22s both; }
+}
+@keyframes paper-in { from { opacity:0; transform:translateY(18px); } to { opacity:1; transform:translateY(0); } }
+@keyframes letters-in { from { opacity:0; transform:translate(-25px,-9px); } to { opacity:1; transform:translate(0,0); } }
+@keyframes tokens-in { from { opacity:0; transform:translateY(-18px); } to { opacity:1; transform:translateY(0); } }
+@keyframes pencil-in { from { opacity:0; transform:translate(18px,-12px); } to { opacity:1; transform:translate(0,0); } }
+@keyframes ruler-in { from { opacity:0; transform:translate(6px,23px); } to { opacity:1; transform:translate(0,0); } }
+</style>
+<g stroke="#244641" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+<path d="M40 405 366 481 570 337 242 267Z" fill="#e2eadf" stroke="none"/>
+<g class="paper-in"><g transform="rotate(-11 295 276)"><rect x="99" y="78" width="371" height="367" rx="4" fill="#fffef8"/>
+<path d="M135 139h297M135 176h297M135 213h297M135 250h297M135 287h297M135 324h297M135 361h297M135 398h297" stroke="#d8e3d9" stroke-width="1"/>
+<path d="M172 99v326M209 99v326M246 99v326M283 99v326M320 99v326M357 99v326M394 99v326" stroke="#d8e3d9" stroke-width="1"/>
+<path d="M130 112h49" stroke="#93b5a2" stroke-width="5"/>
+<text x="198" y="132" font-family="Arial,sans-serif" font-size="25" font-weight="bold" fill="#244641" stroke="none">2 + 3 = ?</text>
+<path d="M145 337h81m-81 17h57" stroke="#91aa9c" stroke-width="2"/>
+</g></g>
+<g transform="rotate(12 382 290)"><rect x="310" y="208" width="154" height="164" rx="7" fill="#e7f49c"/>
+<path d="M326 348h120" stroke="#9db45b"/><path d="m342 318 37-69 41 69h-78Z" fill="#c1d9a1"/>
+<circle cx="382" cy="286" r="12" fill="#fffef8"/>
+<text x="326" y="232" fill="#45604b" stroke="none" font-size="11" font-family="Arial,sans-serif">НАЙДИ ФИГУРУ</text></g>
+<g class="letters-in"><g transform="rotate(-9 156 271)"><rect x="81" y="200" width="132" height="136" rx="6" fill="#c5ddd9"/><rect x="89" y="192" width="132" height="136" rx="6" fill="#cfe7e5"/>
+<text x="109" y="293" font-family="Georgia,serif" font-size="106" font-weight="bold" fill="#244641" stroke="none">А</text></g></g>
+<g class="tokens-in" fill="#f2a58a"><circle cx="254" cy="208" r="19"/><circle cx="250" cy="203" r="19" fill="#f3bb9d"/><circle cx="294" cy="223" r="19"/><circle cx="290" cy="218" r="19" fill="#f3bb9d"/>
+<circle cx="241" cy="260" r="19"/><circle cx="237" cy="255" r="19" fill="#f3bb9d"/><circle cx="283" cy="275" r="19"/><circle cx="279" cy="270" r="19" fill="#f3bb9d"/><circle cx="270" cy="319" r="19"/><circle cx="266" cy="314" r="19" fill="#f3bb9d"/></g>
+<g class="pencil-in"><g transform="rotate(34 479 189)"><path d="M466 69h26v230l-13 32-13-32Z" fill="#efce73"/><path d="M466 69c0-15 26-15 26 0v18h-26Z" fill="#e5b3a5"/><path d="M466 87h26m-13 8v195m-13 9 13 32 13-32"/><path d="m475 321 4 10 4-10Z" fill="#244641"/></g>
+</g><g class="ruler-in"><g transform="rotate(17 330 424)"><rect x="196" y="407" width="264" height="39" rx="3" fill="#b4d7bc"/><path d="M213 408v18m18-18v11m18-11v18m18-18v11m18-11v18m18-18v11m18-11v18m18-18v11m18-11v18m18-18v11m18-11v18m18-18v11m18-11v18" stroke-width="1.6"/></g>
+</g><path d="m70 121 3-13 5 12 13 4-13 4-4 13-4-13-13-4Z" fill="#e7f49c"/><path d="m513 390 4-16 5 15 16 4-16 5-4 15-5-15-15-4Z" fill="#f3bb9d"/>
+<path d="M518 109c29 3 38 25 25 40-12 15-42 9-45-10-2-12 14-22 26-9" stroke="#6e9a83" stroke-width="2"/>
+<circle cx="110" cy="404" r="7" fill="#a6c8b1"/><path d="M64 370c-11-3-15-11-11-21m10 33-17 4"/>
+</g></svg>

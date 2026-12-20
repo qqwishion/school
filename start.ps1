@@ -15,5 +15,5 @@ if (-not (Test-Path -LiteralPath '.venv/Scripts/python.exe')) {
 if ($LASTEXITCODE -ne 0) { throw 'Migration failed' }
 & ./.venv/Scripts/python.exe manage.py seed_demo
 if ($LASTEXITCODE -ne 0) { throw 'Demo seed failed' }
-Write-Host 'Shag: http://127.0.0.1:8000/assessments/'
+Write-Host 'Orbita: http://127.0.0.1:8000/assessments/'
 & ./.venv/Scripts/python.exe manage.py runserver 127.0.0.1:8000 --noreload

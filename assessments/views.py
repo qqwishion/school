@@ -3,6 +3,7 @@ from pathlib import Path
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
@@ -13,9 +14,10 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.http import require_POST
 
-from .forms import AssessmentForm, AnswersForm, JoinForm, QuestionFormSet, ReviewForm, RoomForm
+from .forms import AssessmentForm, AnswersForm, JoinForm, QuestionFormSet, ReviewForm, RoomForm, MediaFilterForm
 from .models import Answer, Assessment, Attempt, Question, Room
 from .services import finish_attempt
+from .studio_views import player_rows
 
 
 def owned(request, pk, lock=False):
@@ -34,11 +36,66 @@ def student_attempt(request, pk):
     return get_object_or_404(Attempt.objects.select_related('room__assessment'), pk=pk)
 
 
-@login_required
 @never_cache
 def dashboard(request):
+    if not request.user.is_authenticated:
+        return render(request, 'assessments/welcome.html', {
+            'shared_count': Assessment.objects.filter(is_shared=True).count()})
     items = Assessment.objects.filter(owner=request.user).annotate(question_count=Count('questions', distinct=True))
-    return render(request, 'assessments/dashboard.html', {'items': items})
+    return render(request, 'assessments/dashboard.html', {'items': items,
+        'work_count': items.count(), 'shared_count': items.filter(is_shared=True).count(),
+        'open_count': Room.objects.filter(assessment__owner=request.user, is_open=True).count()})
+
+
+@never_cache
+def media_library(request):
+    items = Assessment.objects.filter(is_shared=True).select_related('owner').annotate(question_count=Count('questions'))
+    form = MediaFilterForm(request.GET)
+    form.is_valid()
+    data = form.cleaned_data
+    query = data.get('q', '').strip().casefold()
+    # casefold also handles Cyrillic in SQLite; this library is intentionally small.
+    if query:
+        matches = [item.pk for item in items if query in f'{item.title} {item.subject} {item.grade}'.casefold()]
+        items = items.filter(pk__in=matches)
+    for field in ('subject', 'grade'):
+        if data.get(field):
+            items = items.filter(**{field: data[field]})
+    if data.get('format') == 'file':
+        items = items.exclude(file='')
+    elif data.get('format') == 'online':
+        items = items.filter(question_count__gt=0)
+    ordering = ['title', 'pk'] if data.get('sort') == 'title' else ['-shared_at', '-pk']
+    page = Paginator(items.order_by(*ordering), 12).get_page(request.GET.get('page'))
+    params = request.GET.copy()
+    params.pop('page', None)
+    return render(request, 'assessments/media.html', {'form': form, 'page_obj': page,
+        'query_string': params.urlencode()})
+
+
+@never_cache
+def media_detail(request, pk):
+    item = get_object_or_404(Assessment.objects.select_related('owner'), pk=pk, is_shared=True)
+    return render(request, 'assessments/media_detail.html', {'item': item})
+
+
+@login_required
+@require_POST
+def share_assessment(request, pk):
+    with transaction.atomic():
+        item = owned(request, pk, lock=True)
+        action = request.POST.get('action')
+        if action not in ('publish', 'unpublish'):
+            return HttpResponse('Неизвестное действие.', status=400)
+        if action == 'publish' and not item.file and not item.questions.exists():
+            messages.error(request, 'Сначала добавьте файл или вопросы.')
+        else:
+            item.is_shared = action == 'publish'
+            item.shared_at = (item.shared_at or timezone.now()) if item.is_shared else None
+            item.save(update_fields=['is_shared', 'shared_at'])
+            messages.success(request, 'Работа опубликована в общей медиатеке.' if item.is_shared
+                else 'Работа снята с публикации. Уже созданные копии остаются у других учителей.')
+    return redirect('assessment_detail', pk=pk)
 
 
 @login_required
@@ -49,12 +106,15 @@ def edit(request, pk=None):
         if pk and item.rooms.exists():
             messages.info(request, 'Работа уже проводилась. Вопросы и ключи сохранены для достоверности результатов.')
             return redirect('assessment_detail', pk=item.pk)
-        form = AssessmentForm(request.POST if request.method == 'POST' else None, request.FILES or None, instance=item)
+        form = AssessmentForm(request.POST if request.method == 'POST' else None, request.FILES or None,
+            instance=item, initial={'is_shared': request.GET.get('share') == '1'} if not pk else None)
         questions = QuestionFormSet(request.POST if request.method == 'POST' else None, instance=item, prefix='questions')
         if request.method == 'POST':
             valid_form, valid_questions = form.is_valid(), questions.is_valid()
             if valid_form and valid_questions:
-                item = form.save()
+                item = form.save(commit=False)
+                item.shared_at = (item.shared_at or timezone.now()) if item.is_shared else None
+                item.save()
                 questions.instance = item
                 entries = questions.save(commit=False)
                 for deleted in questions.deleted_objects:
@@ -66,7 +126,8 @@ def edit(request, pk=None):
                     if question_form.instance.pk and not question_form.cleaned_data.get('DELETE'):
                         question_form.instance.order = index
                         question_form.instance.save(update_fields=['order'])
-                messages.success(request, 'Контрольная сохранена. Теперь её можно запустить для класса.')
+                messages.success(request, 'Контрольная сохранена на сайте.' +
+                    (' Работа доступна в общей медиатеке.' if item.is_shared else ' Она доступна в вашем кабинете.'))
                 return redirect('assessment_detail', pk=item.pk)
     return render(request, 'assessments/edit.html', {'form': form, 'questions': questions, 'item': item})
 
@@ -82,12 +143,15 @@ def overview(request, pk):
 @require_POST
 def copy_assessment(request, pk):
     with transaction.atomic():
-        original = owned(request, pk, lock=True)
+        original = get_object_or_404(Assessment.objects.select_for_update(), pk=pk)
+        if original.owner_id != request.user.pk and not original.is_shared:
+            raise Http404
         copy = Assessment.objects.create(owner=request.user, title=(original.title[:140] + ' · копия'),
             subject=original.subject, grade=original.grade, duration=original.duration,
-            instructions=original.instructions, file=original.file.name)
+            instructions=original.instructions, file=original.file.name,
+            presentation=original.presentation, untimed=original.untimed)
         Question.objects.bulk_create([Question(assessment=copy, order=q.order, prompt=q.prompt,
-            kind=q.kind, options=q.options, correct_answer=q.correct_answer, points=q.points)
+            kind=q.kind, options=q.options, correct_answer=q.correct_answer, points=q.points, scene=q.scene, hint=q.hint)
             for q in original.questions.all()])
     messages.success(request, 'Создана копия. Измените задания перед новым проведением.')
     return redirect('assessment_edit', pk=copy.pk)
@@ -104,6 +168,8 @@ def launch(request, pk):
             room.assessment = item
             room.save()
             return redirect('assessment_room', pk=room.pk)
+        if not item.questions.exists():
+            form.add_error(None, 'Добавьте вопросы или поля ответов перед проведением онлайн. Для этого создайте копию или отредактируйте работу.')
     return render(request, 'assessments/detail.html', {'item': item, 'room_form': form, 'rooms': item.rooms.all()}, status=400)
 
 
@@ -129,9 +195,17 @@ def join(request):
 
 
 def persist_answers(attempt, form):
-    for answer in attempt.answers.all():
+    answers = list(attempt.answers.all())
+    for answer in answers:
         answer.text = form.cleaned_data[f'q_{answer.question_id}']
-        answer.save(update_fields=['text'])
+    Answer.objects.bulk_update(answers, ['text'])
+    attempt.version += 1
+    attempt.save(update_fields=['version'])
+
+
+def stale_version(request, attempt):
+    supplied = request.POST.get('version')
+    return supplied is not None and supplied != str(attempt.version)
 
 
 @never_cache
@@ -146,12 +220,17 @@ def work(request, pk):
             return render(request, 'assessments/submitted.html', {'attempt': attempt})
         initial = {f'q_{a.question_id}': a.text for a in attempt.answers.all()}
         form = AnswersForm(request.POST if request.method == 'POST' else None,
-            questions=room.assessment.questions.all(), initial=initial)
+            questions=list(room.assessment.questions.all()), initial=initial, journey=room.assessment.presentation == 'journey')
         if request.method == 'POST' and form.is_valid():
-            persist_answers(attempt, form)
-            finish_attempt(attempt)
-            return redirect('assessment_work', pk=pk)
-    return render(request, 'assessments/work.html', {'attempt': attempt, 'item': room.assessment, 'form': form})
+            if stale_version(request, attempt):
+                form.add_error(None, 'Ответы изменились в другой вкладке. Скопируйте нужный текст и обновите страницу перед сдачей.')
+            else:
+                persist_answers(attempt, form)
+                finish_attempt(attempt)
+                return redirect('assessment_work', pk=pk)
+    template = 'assessments/player.html' if room.assessment.presentation == 'journey' else 'assessments/work.html'
+    return render(request, template, {'attempt': attempt, 'item': room.assessment, 'form': form,
+        'rows': player_rows(room.assessment, form)}, status=409 if request.method == 'POST' and stale_version(request, attempt) else 200)
 
 
 @require_POST
@@ -164,11 +243,13 @@ def save_answers(request, pk):
         if attempt.submitted_at or attempt.expired:
             finish_attempt(attempt)
             return JsonResponse({'closed': True}, status=409)
+        if stale_version(request, attempt):
+            return JsonResponse({'conflict': True, 'version': attempt.version}, status=409)
         form = AnswersForm(request.POST, questions=attempt.room.assessment.questions.all())
         if not form.is_valid():
             return JsonResponse({'error': 'Проверьте ответы: текст до 10 000 символов, вариант из списка.'}, status=400)
         persist_answers(attempt, form)
-    return JsonResponse({'saved': True, 'deadline': attempt.deadline.isoformat()})
+    return JsonResponse({'saved': True, 'deadline': attempt.deadline.isoformat() if attempt.deadline else None, 'version': attempt.version})
 
 
 def finalize_expired(room):
@@ -260,7 +341,8 @@ def attachment(request, pk):
     attempt_ids = list(request.session.get('assessment_attempts', {}).values())
     student = Attempt.objects.filter(pk__in=attempt_ids, room__assessment=item, submitted_at__isnull=True,
         room__is_open=True).select_related('room__assessment') if attempt_ids else []
-    if not teacher and not any(not a.expired for a in student):
+    library_access = request.user.is_authenticated and item.is_shared
+    if not teacher and not library_access and not any(not a.expired for a in student):
         raise Http404
     if not item.file:
         raise Http404

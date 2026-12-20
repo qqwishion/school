@@ -5,5 +5,5 @@
   const theme = ['light', 'dark'].includes(preference)
     ? preference : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   document.documentElement.dataset.theme = theme;
-  document.getElementById('theme-color')?.setAttribute('content', theme === 'dark' ? '#101613' : '#f5f7f2');
+  document.getElementById('theme-color')?.setAttribute('content', theme === 'dark' ? '#12282a' : '#f7faf8');
 })();

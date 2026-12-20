@@ -8,6 +8,7 @@ from django.db import models
 from django.utils import timezone
 
 from library.models import private_path
+from .validators import validate_scene
 
 
 def room_code():
@@ -23,6 +24,12 @@ class Assessment(models.Model):
     duration = models.PositiveSmallIntegerField('Время на выполнение, минут', default=40,
         validators=[MinValueValidator(1), MaxValueValidator(240)])
     file = models.FileField('Файл с заданиями', upload_to=private_path, blank=True)
+    is_shared = models.BooleanField('Опубликовать в общей медиатеке', default=False)
+    shared_at = models.DateTimeField(null=True, blank=True)
+    presentation = models.CharField('Как показывать задания', max_length=12, default='classic',
+        choices=[('classic', 'Все задания на странице'), ('journey', 'Маршрут · по одному заданию')])
+    untimed = models.BooleanField('Без ограничения времени', default=False)
+    creation_key = models.UUIDField(null=True, blank=True, unique=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -38,7 +45,7 @@ class Assessment(models.Model):
 
 class Question(models.Model):
     KINDS = [('short', 'Короткий ответ · автопроверка'), ('choice', 'Выбор ответа · автопроверка'),
-             ('text', 'Развёрнутый ответ · проверка учителем')]
+             ('text', 'Развёрнутый ответ · проверка учителем'), ('order', 'Расставить по порядку · автопроверка')]
     assessment = models.ForeignKey(Assessment, related_name='questions', on_delete=models.CASCADE)
     order = models.PositiveSmallIntegerField(default=0)
     prompt = models.TextField('Вопрос / номер задания из файла')
@@ -47,6 +54,8 @@ class Question(models.Model):
     correct_answer = models.CharField('Правильный ответ', max_length=500, blank=True)
     points = models.PositiveSmallIntegerField('Баллы', default=1,
         validators=[MinValueValidator(1), MaxValueValidator(100)])
+    scene = models.JSONField('Наглядная сцена', default=dict, blank=True, validators=[validate_scene])
+    hint = models.CharField('Подсказка по кнопке', max_length=500, blank=True)
 
     class Meta:
         ordering = ['order', 'pk']
@@ -74,20 +83,21 @@ class Attempt(models.Model):
     participant = models.CharField('Имя или псевдоним', max_length=80)
     started_at = models.DateTimeField(default=timezone.now)
     submitted_at = models.DateTimeField(null=True, blank=True)
+    version = models.PositiveIntegerField(default=0)
 
     class Meta:
         ordering = ['started_at']
 
     @property
     def deadline(self):
-        deadline = self.started_at + timedelta(minutes=self.room.assessment.duration)
+        deadline = None if self.room.assessment.untimed else self.started_at + timedelta(minutes=self.room.assessment.duration)
         if self.room.closed_at:
-            deadline = min(deadline, self.room.closed_at)
+            deadline = min(deadline, self.room.closed_at) if deadline else self.room.closed_at
         return deadline
 
     @property
     def expired(self):
-        return timezone.now() >= self.deadline or not self.room.is_open
+        return not self.room.is_open or (self.deadline is not None and timezone.now() >= self.deadline)
 
     @property
     def score(self):

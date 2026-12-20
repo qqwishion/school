@@ -202,3 +202,136 @@ class AssessmentTests(TestCase):
             archive.writestr('word/document.xml', '<document/>')
         valid = AssessmentForm(data, {'file': SimpleUploadedFile('work.docx', document.getvalue())})
         self.assertTrue(valid.is_valid(), valid.errors)
+
+
+class SharedMediaTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.author = User.objects.create_user('media-author@example.test', 'Safe-test-382!')
+        cls.colleague = User.objects.create_user('media-colleague@example.test', 'Safe-test-382!')
+        cls.original = Assessment.objects.create(owner=cls.author, title='Дроби и проценты',
+            subject='Математика', grade='6 класс', duration=30)
+        Question.objects.create(assessment=cls.original, prompt='Четверть от 80?', kind='short',
+            correct_answer='Ключ только в копии', points=3)
+
+    def setUp(self):
+        self.client.force_login(self.author)
+
+    def publish(self):
+        return self.client.post(reverse('assessment_share', args=[self.original.pk]), {'action': 'publish'})
+
+    def test_guest_landing_and_private_work_absent_from_library(self):
+        guest = Client()
+        self.assertContains(guest.get(reverse('assessments')), 'Открыть мастерскую')
+        self.assertNotContains(guest.get(reverse('assessment_media')), self.original.title)
+        self.assertEqual(guest.get(reverse('assessment_media_detail', args=[self.original.pk])).status_code, 404)
+        self.client.force_login(self.colleague)
+        self.assertEqual(self.client.post(reverse('assessment_copy', args=[self.original.pk])).status_code, 404)
+
+    def test_publication_copy_and_unpublish_preserve_private_results(self):
+        room = Room.objects.create(assessment=self.original, group='6 А')
+        attempt = Attempt.objects.create(room=room, participant='Личное имя ученика')
+        Answer.objects.create(attempt=attempt, question=self.original.questions.get(), text='Личный ответ')
+        self.publish()
+        self.original.refresh_from_db()
+        self.assertIsNotNone(self.original.shared_at)
+        url = reverse('assessment_media_detail', args=[self.original.pk])
+        response = Client().get(url)
+        self.assertContains(response, self.original.title)
+        self.assertNotContains(response, 'Ключ только в копии')
+        self.client.force_login(self.colleague)
+        response = self.client.get(url)
+        self.assertContains(response, 'Четверть от 80?')
+        for secret in ['Ключ только в копии', 'Личное имя ученика', 'Личный ответ', room.code]:
+            self.assertNotContains(response, secret)
+        self.client.post(reverse('assessment_copy', args=[self.original.pk]))
+        copy = Assessment.objects.get(owner=self.colleague)
+        self.assertFalse(copy.is_shared)
+        self.assertIsNone(copy.shared_at)
+        self.assertEqual(copy.questions.get().correct_answer, 'Ключ только в копии')
+        self.assertFalse(copy.rooms.exists())
+        copy.questions.update(prompt='Изменённый вопрос')
+        self.assertEqual(self.original.questions.get().prompt, 'Четверть от 80?')
+        self.client.force_login(self.author)
+        self.client.post(reverse('assessment_share', args=[self.original.pk]), {'action': 'unpublish'})
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertNotContains(self.client.get(reverse('assessment_media')), self.original.title)
+        self.assertEqual(Attempt.objects.get(pk=attempt.pk).answers.get().text, 'Личный ответ')
+        self.client.force_login(self.colleague)
+        self.assertEqual(self.client.post(reverse('assessment_copy', args=[self.original.pk])).status_code, 404)
+        self.assertEqual(self.client.get(reverse('assessment_edit', args=[copy.pk])).status_code, 200)
+
+    def test_share_is_owner_only_post_only_and_csrf_protected(self):
+        url = reverse('assessment_share', args=[self.original.pk])
+        self.assertEqual(self.client.get(url).status_code, 405)
+        self.assertEqual(self.client.post(url, {'action': 'invalid'}).status_code, 400)
+        secure = Client(enforce_csrf_checks=True)
+        secure.force_login(self.author)
+        self.assertEqual(secure.post(url, {'action': 'publish'}).status_code, 403)
+        self.client.force_login(self.colleague)
+        self.assertEqual(self.client.post(url, {'action': 'publish'}).status_code, 404)
+
+    def test_search_filters_and_pagination(self):
+        self.publish()
+        Assessment.objects.create(owner=self.author, title='Рассказ', subject='Русский язык',
+            grade='7 класс', duration=40, is_shared=True, shared_at=timezone.now(), file='attachments/example.pdf')
+        url = reverse('assessment_media')
+        response = self.client.get(url, {'q': 'ДРОБИ', 'subject': 'Математика', 'grade': '6 класс', 'format': 'online'})
+        self.assertEqual(list(response.context['page_obj']), [self.original])
+        self.assertEqual(self.client.get(url, {'format': 'file'}).context['page_obj'].paginator.count, 1)
+        self.assertEqual(self.client.get(url, {'q': 'ничего'}).context['page_obj'].paginator.count, 0)
+        for index in range(13):
+            Assessment.objects.create(owner=self.author, title=f'Работа {index}', subject='Тест', grade='5',
+                is_shared=True, shared_at=timezone.now())
+        page = self.client.get(url, {'page': 2, 'sort': 'title'})
+        self.assertEqual(page.context['page_obj'].number, 2)
+        self.assertEqual(page.context['query_string'], 'sort=title')
+        self.assertEqual(self.client.get(url, {'page': 'invalid'}).status_code, 200)
+
+    def test_file_only_upload_and_copy_remain_available_after_unpublish(self):
+        with tempfile.TemporaryDirectory() as folder, override_settings(MEDIA_ROOT=folder):
+            response = self.client.post(reverse('assessment_create'), {
+                'title': 'Готовый PDF', 'subject': 'Физика', 'grade': '8', 'duration': 40, 'is_shared': 'on',
+                'file': SimpleUploadedFile('ready.pdf', b'%PDF-1.4\nshared assessment'),
+                'questions-TOTAL_FORMS': 1, 'questions-INITIAL_FORMS': 0,
+                'questions-0-kind': 'text', 'questions-0-points': 1,
+            })
+            item = Assessment.objects.get(title='Готовый PDF')
+            self.assertRedirects(response, reverse('assessment_detail', args=[item.pk]))
+            self.assertTrue(item.is_shared)
+            self.assertFalse(item.questions.exists())
+            self.assertEqual(self.client.post(reverse('assessment_launch', args=[item.pk]), {'group': '8 А'}).status_code, 400)
+            self.assertFalse(item.rooms.exists())
+            file_url = reverse('assessment_file', args=[item.pk])
+            self.assertEqual(Client().get(file_url).status_code, 404)
+            self.client.force_login(self.colleague)
+            response = self.client.get(file_url)
+            self.assertEqual(b''.join(response.streaming_content), b'%PDF-1.4\nshared assessment')
+            response.close()
+            self.client.post(reverse('assessment_copy', args=[item.pk]))
+            copy = Assessment.objects.get(owner=self.colleague)
+            self.client.force_login(self.author)
+            self.client.post(reverse('assessment_share', args=[item.pk]), {'action': 'unpublish'})
+            self.client.force_login(self.colleague)
+            self.assertEqual(self.client.get(file_url).status_code, 404)
+            response = self.client.get(reverse('assessment_file', args=[copy.pk]))
+            self.assertEqual(response.status_code, 200)
+            response.close()
+
+    def test_publication_timestamp_can_be_changed_in_editor(self):
+        item = Assessment.objects.create(owner=self.author, title='Черновик', subject='Физика', grade='8')
+        question = Question.objects.create(assessment=item, prompt='Вопрос', kind='text')
+        data = {'title': item.title, 'subject': item.subject, 'grade': item.grade, 'duration': 40,
+            'is_shared': 'on', 'questions-TOTAL_FORMS': 1, 'questions-INITIAL_FORMS': 1,
+            'questions-0-id': question.pk, 'questions-0-prompt': question.prompt,
+            'questions-0-kind': 'text', 'questions-0-points': 1}
+        url = reverse('assessment_edit', args=[item.pk])
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        item.refresh_from_db()
+        self.assertTrue(item.is_shared)
+        self.assertIsNotNone(item.shared_at)
+        del data['is_shared']
+        self.client.post(url, data)
+        item.refresh_from_db()
+        self.assertFalse(item.is_shared)
+        self.assertIsNone(item.shared_at)

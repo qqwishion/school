@@ -4,8 +4,8 @@ from django.urls import include, path
 from django.views.generic import RedirectView, TemplateView
 from library import views
 
-admin.site.site_header = 'Шаг · управление библиотекой'
-admin.site.site_title = 'Шаг'
+admin.site.site_header = 'Орбита · управление библиотекой'
+admin.site.site_title = 'Орбита'
 urlpatterns = [
     path('', RedirectView.as_view(pattern_name='assessments', permanent=False)),
     path('assessments/', include('assessments.urls')),

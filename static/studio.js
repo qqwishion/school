@@ -1,0 +1,191 @@
+(() => {
+  const studio = document.getElementById('studio');
+  if (!studio) return;
+  const allTasks = JSON.parse(document.getElementById('task-bank-data').textContent);
+  const interleave = groups => { const result = []; let index = 0; while (groups.some(group => group[index])) { groups.forEach(group => { if (group[index]) result.push(group[index]); }); index++; } return result; };
+  const subjects = [...new Set(allTasks.map(task => task.subject))];
+  const bank = interleave(subjects.map(subject => {
+    const tasks = allTasks.filter(task => task.subject === subject);
+    const topics = [...new Set(tasks.map(task => task.topic))];
+    return interleave(topics.map(topic => tasks.filter(task => task.topic === topic)));
+  }));
+  const selected = [];
+  let imported = [], subject = '', limit = 12, editIndex = null, editingNew = false;
+  const uuid = () => window.crypto?.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = window.crypto?.getRandomValues ? crypto.getRandomValues(new Uint8Array(1))[0] % 16 : Math.floor(Math.random() * 16); return (c === 'x' ? r : (r & 3) | 8).toString(16); });
+  const key = uuid();
+  const dialog = document.getElementById('task-dialog');
+  const previewContent = document.getElementById('task-preview-content');
+  const editForm = document.getElementById('task-edit-form');
+  const token = document.querySelector('#build-form [name=csrfmiddlewaretoken]').value;
+  const clone = value => JSON.parse(JSON.stringify(value));
+  const text = (tag, value, className = '') => { const element = document.createElement(tag); element.textContent = value; element.className = className; return element; };
+  const button = (label, className, action) => { const element = text('button', label, className); element.type = 'button'; element.addEventListener('click', action); return element; };
+  const normalize = value => value.toLocaleLowerCase('ru-RU').replaceAll('ё', 'е').trim();
+  function showStatus(message) { document.getElementById('selection-status').textContent = message; }
+  function showDialog() {
+    if (!dialog.open) {
+      dialog.showModal();
+      window.OrbitaWidgets.animate(dialog, [{opacity: 0, transform: 'translateY(12px) scale(.985)'}, {opacity: 1, transform: 'translateY(0) scale(1)'}], {duration: 240, easing: 'cubic-bezier(.2,.7,.2,1)'});
+    }
+  }
+  dialog.querySelector('.dialog-close').addEventListener('click', () => dialog.close());
+  dialog.querySelector('.dialog-cancel').addEventListener('click', () => dialog.close());
+  function preview(task) {
+    editForm.hidden = true; previewContent.hidden = false; previewContent.replaceChildren();
+    document.getElementById('dialog-eyebrow').textContent = `${task.subject} · ${task.grade} класс`;
+    previewContent.append(text('h2', task.prompt, 'preview-prompt'));
+    if (task.scene?.kind) previewContent.append(window.OrbitaWidgets.createScene(task.scene));
+    if (task.options?.length) { const list = document.createElement('ol'); list.className = 'preview-options'; task.options.forEach(value => list.append(text('li', value))); previewContent.append(list); }
+    if (task.hint) previewContent.append(text('p', `Подсказка: ${task.hint}`, 'help'));
+    const answer = document.createElement('details'); answer.className = 'preview-key'; answer.append(text('summary', 'Ответ для проверки'), text('p', task.kind === 'text' ? 'Ответ проверяет учитель.' : task.correct_answer || 'Нужно указать ответ перед сохранением.'));
+    previewContent.append(answer);
+    const add = button(selected.some(value => value.id === task.id) ? 'Уже в маршруте' : '＋ Добавить в маршрут', 'primary', () => { addTask(task); dialog.close(); });
+    add.disabled = selected.some(value => value.id === task.id); previewContent.append(add); showDialog();
+  }
+  function addTask(task) {
+    if (selected.length >= 100) { showStatus('В одном маршруте может быть до 100 заданий.'); return; }
+    if (selected.some(value => value.id === task.id)) return;
+    selected.push(clone(task)); drawSelection(); renderBank(); renderImported(); showStatus(`Добавлено: ${task.title}`);
+    const row = document.querySelector('#selected-tasks .selected-task:last-child');
+    if (row) window.OrbitaWidgets.animate(row, [{opacity: .3, transform: 'translateY(9px)'}, {opacity: 1, transform: 'translateY(0)'}], {duration: 300, easing: 'ease-out'});
+  }
+  function card(task) {
+    const article = document.createElement('article'); article.className = 'bank-card';
+    article.dataset.taskId = task.id;
+    const category = ['Математика', 'Русский язык', 'Окружающий мир', 'Логика'].indexOf(task.subject);
+    const thumbnail = text('div', '', `task-thumb thumb-${['math', 'reading', 'world', 'logic'][category] || 'custom'}`);
+    thumbnail.setAttribute('aria-hidden', 'true');
+    const mark = task.scene?.kind ? String(task.scene.left) : ['2+3', 'Аа', '', '△'][category] || '✎';
+    thumbnail.append(text('span', mark));
+    if (category === 2) {
+      thumbnail.replaceChildren();
+      const leaf = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); leaf.setAttribute('viewBox', '0 0 60 70'); leaf.setAttribute('aria-hidden', 'true'); leaf.setAttribute('fill', 'none');
+      const drawing = document.createElementNS(leaf.namespaceURI, 'path'); drawing.setAttribute('d', 'M29 61V29m0 14C8 42 5 25 9 15c18 0 23 11 20 28Zm0 10C25 29 38 13 54 15c1 23-8 35-25 38ZM14 21l15 22m0 10 18-30M18 61h23'); drawing.setAttribute('stroke', 'currentColor'); drawing.setAttribute('stroke-width', '2'); drawing.setAttribute('stroke-linecap', 'round'); leaf.append(drawing); thumbnail.append(leaf);
+    }
+    if (task.scene?.kind) thumbnail.append(text('i', task.scene.kind === 'addition' ? '+' : task.scene.kind === 'takeaway' ? '−' : '✳'));
+    const copy = text('div', '', 'bank-card-copy');
+    const top = text('div', '', 'bank-card-top');
+    top.append(text('span', task.topic, 'bank-topic'), text('span', `${task.grade} класс`));
+    if (task.scene?.kind) top.append(text('span', 'Наглядно', 'scene-badge'));
+    copy.append(top, text('h2', task.title), text('p', task.prompt));
+    article.append(thumbnail, copy);
+    const actions = document.createElement('div'); actions.className = 'bank-card-actions';
+    const look = button('', 'task-look', () => preview(task)); look.setAttribute('aria-label', `Посмотреть: ${task.title}`); look.title = 'Посмотреть задание';
+    const eye = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); eye.setAttribute('viewBox', '0 0 24 24'); eye.setAttribute('fill', 'none'); eye.setAttribute('stroke', 'currentColor'); eye.setAttribute('stroke-width', '1.6'); eye.setAttribute('aria-hidden', 'true');
+    const outline = document.createElementNS(eye.namespaceURI, 'path'); outline.setAttribute('d', 'M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z');
+    const pupil = document.createElementNS(eye.namespaceURI, 'circle'); pupil.setAttribute('cx', '12'); pupil.setAttribute('cy', '12'); pupil.setAttribute('r', '2.5'); eye.append(outline, pupil); look.append(eye);
+    const already = selected.some(value => value.id === task.id);
+    const add = button(already ? '✓' : '+', 'task-add', () => addTask(task)); add.disabled = already; add.setAttribute('aria-label', `${already ? 'В маршруте' : 'Добавить'}: ${task.title}`); add.title = already ? 'В маршруте' : 'Добавить в маршрут'; article.classList.toggle('is-selected', already);
+    actions.append(look, add); article.append(actions); return article;
+  }
+  function renderBank() {
+    const query = normalize(document.getElementById('bank-search').value);
+    const grade = document.getElementById('bank-grade').value;
+    const visual = document.getElementById('only-visual').checked;
+    const filtered = bank.filter(task => (!subject || task.subject === subject) && (!grade || String(task.grade) === grade)
+      && (!visual || task.scene?.kind) && (!query || normalize(`${task.title} ${task.prompt} ${task.subject} ${task.topic}`).includes(query)));
+    const list = document.getElementById('bank-list');
+    const focusedId = document.activeElement?.closest?.('.bank-card')?.dataset.taskId;
+    list.replaceChildren();
+    filtered.slice(0, limit).forEach(task => list.append(card(task)));
+    if (!filtered.length) list.append(text('p', 'Таких заданий пока нет. Измените запрос или выберите другой предмет.', 'empty-bank'));
+    document.getElementById('bank-count').textContent = `Найдено: ${filtered.length} · показано: ${Math.min(limit, filtered.length)}`;
+    document.getElementById('bank-more').hidden = filtered.length <= limit;
+    if (focusedId) [...list.querySelectorAll('.bank-card')].find(card => card.dataset.taskId === focusedId)?.querySelector('.task-look')?.focus({preventScroll: true});
+  }
+  function drawSelection(focusIndex = null) {
+    const list = document.getElementById('selected-tasks'); list.replaceChildren();
+    document.getElementById('selection-count').textContent = `${selected.length} / 100`;
+    const shortcut = document.getElementById('mobile-builder-shortcut'); shortcut.hidden = selected.length === 0; shortcut.querySelector('span').textContent = `Заданий: ${selected.length}`;
+    document.getElementById('selection-empty').hidden = selected.length > 0;
+    selected.forEach((task, index) => {
+      const row = document.createElement('li'); row.className = 'selected-task';
+      row.append(text('span', String(index + 1).padStart(2, '0'), 'selected-number'));
+      const title = button(task.title, 'selected-title', () => openEdit(index)); title.setAttribute('aria-label', `Изменить задание ${index + 1}: ${task.title}`); row.append(title);
+      const actions = document.createElement('div'); actions.className = 'selected-actions';
+      [-1, 1].forEach(delta => { const move = button(delta < 0 ? '↑' : '↓', 'small-action', () => { [selected[index], selected[index + delta]] = [selected[index + delta], selected[index]]; drawSelection(index + delta); showStatus('Порядок заданий изменён.'); }); move.disabled = index + delta < 0 || index + delta >= selected.length; move.setAttribute('aria-label', `${delta < 0 ? 'Выше' : 'Ниже'}: ${task.title}`); actions.append(move); });
+      const remove = button('×', 'small-action remove-task', () => { selected.splice(index, 1); drawSelection(); renderBank(); renderImported(); showStatus('Задание убрано из маршрута.'); }); remove.setAttribute('aria-label', `Убрать: ${task.title}`); actions.append(remove); row.append(actions); list.append(row);
+      if (focusIndex === index) title.focus({preventScroll: true});
+    });
+  }
+  const sources = [...document.querySelectorAll('[data-source]')];
+  function activateSource(tab, focus = false) {
+    sources.forEach(button => { const active = button === tab; button.setAttribute('aria-selected', String(active)); button.tabIndex = active ? 0 : -1; document.getElementById(button.dataset.source).hidden = !active; }); if (focus) tab.focus();
+  }
+  sources.forEach((tab, index) => { tab.addEventListener('click', () => activateSource(tab)); tab.addEventListener('keydown', event => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) { event.preventDefault(); const target = event.key === 'Home' ? 0 : event.key === 'End' ? sources.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + sources.length) % sources.length; activateSource(sources[target], true); } }); });
+  document.querySelectorAll('[data-subject]').forEach(chip => chip.addEventListener('click', () => { subject = chip.dataset.subject; document.querySelectorAll('[data-subject]').forEach(button => { button.classList.toggle('is-active', button === chip); button.setAttribute('aria-pressed', String(button === chip)); }); limit = 12; renderBank(); }));
+  ['bank-search', 'bank-grade', 'only-visual'].forEach(id => document.getElementById(id).addEventListener(id === 'bank-search' ? 'input' : 'change', () => { limit = 12; renderBank(); }));
+  document.getElementById('bank-more').addEventListener('click', () => { limit += 12; renderBank(); });
+  document.getElementById('route-untimed').addEventListener('change', event => document.getElementById('duration-field').hidden = event.target.checked);
+  function updateEditFields() { const kind = document.getElementById('task-kind').value; document.getElementById('task-options-field').hidden = !['choice', 'order'].includes(kind); document.getElementById('task-answer-field').hidden = kind === 'text'; }
+  document.getElementById('task-kind').addEventListener('change', updateEditFields);
+  function openEdit(index, newTask = null) {
+    editIndex = index; editingNew = newTask !== null;
+    const task = newTask || selected[index];
+    previewContent.hidden = true; editForm.hidden = false; document.getElementById('dialog-eyebrow').textContent = editingNew ? 'ВАШЕ НОВОЕ ЗАДАНИЕ' : `ЗАДАНИЕ ${index + 1} · МОЖНО ИЗМЕНИТЬ`;
+    const values = {prompt: task.prompt, kind: task.kind, points: task.points, options: task.options.join('\n'), answer: task.correct_answer, hint: task.hint || '', scene: task.scene?.kind || '', left: task.scene?.left || 3, right: task.scene?.right ?? 2, symbol: task.scene?.symbol || 'star'};
+    Object.entries(values).forEach(([name, value]) => document.getElementById(`task-${name}`).value = value);
+    document.getElementById('task-error').textContent = ''; updateEditFields(); showDialog();
+  }
+  document.getElementById('new-custom-task').addEventListener('click', () => openEdit(null, {prompt: '', kind: 'choice', points: 1, options: [], correct_answer: '', hint: '', scene: {}}));
+  editForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const value = id => document.getElementById(`task-${id}`).value.trim();
+    const kind = value('kind');
+    const options = ['choice', 'order'].includes(kind) ? value('options').split('\n').map(line => line.trim()).filter(Boolean) : [];
+    const answer = kind === 'text' ? '' : value('answer');
+    let error = '';
+    if (['choice', 'order'].includes(kind) && (options.length < 2 || options.length > 10 || new Set(options).size !== options.length)) error = 'Добавьте от 2 до 10 разных вариантов, каждый с новой строки.';
+    if (kind === 'choice' && !options.includes(answer)) error = 'Правильный ответ должен совпадать с одним из вариантов.';
+    if (kind === 'short' && !answer) error = 'Укажите ответ для автоматической проверки.';
+    if (kind === 'order') { const ordered = answer.split('\n').map(line => line.trim()).filter(Boolean); if (ordered.length !== options.length || new Set(ordered).size !== options.length || !ordered.every(line => options.includes(line))) error = 'В ключе перечислите каждый элемент ровно один раз, каждый с новой строки.'; }
+    const sceneKind = value('scene');
+    const left = Number(value('left')), right = sceneKind === 'count' ? 0 : Number(value('right'));
+    if (sceneKind && (!Number.isInteger(left) || !Number.isInteger(right) || left < 1 || left > 12 || right < 0 || right > 12 || (sceneKind === 'takeaway' && right > left) || (['addition', 'compare'].includes(sceneKind) && (right < 1 || left + right > 20)))) error = 'Проверьте сцену: до 12 предметов в группе, до 20 вместе; убрать можно не больше, чем было.';
+    if (error) { document.getElementById('task-error').textContent = error; return; }
+    const task = {id: editingNew ? `custom-${uuid()}` : selected[editIndex].id, title: value('prompt').split('\n')[0].slice(0, 75), prompt: value('prompt'), kind, options, correct_answer: answer, hint: value('hint'), points: Number(value('points')), scene: sceneKind ? {kind: sceneKind, left, right, symbol: value('symbol')} : {}, subject: 'Своё задание', grade: 1, topic: 'Моя идея'};
+    if (editingNew) addTask(task); else { selected[editIndex] = task; drawSelection(); }
+    dialog.close(); showStatus('Задание готово. Сохраните маршрут, чтобы записать изменения.');
+  }, true);
+  function renderImported() { const list = document.getElementById('word-list'); list.replaceChildren(); imported.forEach(task => list.append(card(task))); }
+  document.getElementById('word-form').addEventListener('submit', async event => {
+    event.preventDefault(); const input = document.getElementById('word-file'), file = input.files[0]; const status = document.getElementById('word-status'); const submit = event.target.querySelector('button[type=submit]');
+    if (!submit) return;
+    if (!file || !/\.docx$/i.test(file.name) || !file.size || file.size > 5 * 1024 * 1024) { status.textContent = 'Выберите непустой DOCX до 5 МБ.'; return; }
+    submit.disabled = true; status.textContent = 'Разбираем текст документа…';
+    try {
+      const response = await fetch(studio.dataset.importUrl, {method: 'POST', credentials: 'same-origin', headers: {'X-CSRFToken': token}, body: new FormData(event.target)});
+      if (response.redirected) throw new Error('Войдите в аккаунт и попробуйте ещё раз.');
+      const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Не удалось прочитать документ.');
+      const batch = uuid(); imported = data.tasks.map(task => ({...task, id: `${batch}-${task.id}`}));
+      const warnings = document.getElementById('word-warnings'); warnings.replaceChildren(); warnings.hidden = !data.warnings.length;
+      data.warnings.forEach(warning => warnings.append(text('p', warning)));
+      document.getElementById('word-actions').hidden = false; document.getElementById('route-title').value = data.title;
+      renderImported(); status.textContent = `Разобрано заданий: ${imported.length}. Их можно посмотреть, добавить и изменить.`;
+    } catch (error) { status.textContent = error.message || 'Не удалось разобрать файл. Попробуйте образец.'; }
+    finally { submit.disabled = false; }
+  }, true);
+  document.getElementById('add-imported').addEventListener('click', () => { imported.forEach(task => { if (selected.length < 100 && !selected.some(value => value.id === task.id)) selected.push(clone(task)); }); drawSelection(); renderBank(); renderImported(); showStatus('Черновики добавлены. Нажмите на задание в маршруте, чтобы проверить и изменить его.'); });
+  document.getElementById('build-form').addEventListener('submit', async event => {
+    event.preventDefault(); const save = document.getElementById('save-route'); if (!save) return;
+    const status = document.getElementById('build-status');
+    if (!selected.length) { status.textContent = 'Сначала добавьте хотя бы одно задание.'; return; }
+    save.disabled = true; status.textContent = 'Сохраняем ваш маршрут…';
+    try {
+      const response = await fetch(studio.dataset.buildUrl, {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRFToken': token}, body: JSON.stringify({creation_key: key, title: document.getElementById('route-title').value.trim(), subject: document.getElementById('route-subject').value, grade: document.getElementById('route-grade').value, duration: Number(document.getElementById('route-duration').value), untimed: document.getElementById('route-untimed').checked, instructions: document.getElementById('route-instructions').value.trim(), tasks: selected})});
+      if (response.redirected) throw new Error('Войдите в аккаунт и попробуйте ещё раз.');
+      const data = await response.json();
+      if (!response.ok) {
+        if (Number.isInteger(data.question) && selected[data.question]) openEdit(data.question);
+        const details = Object.values(data.fields || {}).flat().map(error => error.message).join(' ');
+        throw new Error([data.error, details].filter(Boolean).join(' ') || 'Не удалось сохранить маршрут.');
+      }
+      location.assign(data.url);
+    } catch (error) { status.textContent = error.message || 'Проверьте подключение и повторите сохранение.'; save.disabled = false; }
+  }, true);
+  const entry = new URLSearchParams(location.search);
+  if (entry.get('source') === 'word') activateSource(document.getElementById('word-tab'));
+  const initialSubject = [...document.querySelectorAll('[data-subject]')].find(chip => chip.dataset.subject && chip.dataset.subject === entry.get('subject'));
+  if (initialSubject) initialSubject.click();
+  renderBank(); drawSelection();
+})();
