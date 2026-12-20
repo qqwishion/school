@@ -187,10 +187,12 @@ class AssessmentTests(TestCase):
             teacher_file = self.client.get(url)
             self.assertEqual(teacher_file['Content-Type'], 'application/pdf')
             self.assertIn('no-store', teacher_file['Cache-Control'])
-            teacher_file.close()
+            self.assertTrue(b''.join(teacher_file.streaming_content).startswith(b'%PDF-'))
             self.assertEqual(Client().get(url).status_code, 404)
             self.join()
-            self.student.get(url).close()
+            student_file = self.student.get(url)
+            self.assertEqual(student_file.status_code, 200)
+            self.assertTrue(b''.join(student_file.streaming_content).startswith(b'%PDF-'))
             self.student.post(reverse('assessment_work', args=[self.student.session['assessment_attempts'][str(self.room.pk)]]), {})
             self.assertEqual(self.student.get(url).status_code, 404)
         data = {'title': 'Файл', 'subject': 'Математика', 'grade': '7', 'duration': 40}
@@ -307,7 +309,6 @@ class SharedMediaTests(TestCase):
             self.client.force_login(self.colleague)
             response = self.client.get(file_url)
             self.assertEqual(b''.join(response.streaming_content), b'%PDF-1.4\nshared assessment')
-            response.close()
             self.client.post(reverse('assessment_copy', args=[item.pk]))
             copy = Assessment.objects.get(owner=self.colleague)
             self.client.force_login(self.author)
@@ -316,7 +317,7 @@ class SharedMediaTests(TestCase):
             self.assertEqual(self.client.get(file_url).status_code, 404)
             response = self.client.get(reverse('assessment_file', args=[copy.pk]))
             self.assertEqual(response.status_code, 200)
-            response.close()
+            self.assertEqual(b''.join(response.streaming_content), b'%PDF-1.4\nshared assessment')
 
     def test_publication_timestamp_can_be_changed_in_editor(self):
         item = Assessment.objects.create(owner=self.author, title='Черновик', subject='Физика', grade='8')

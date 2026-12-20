@@ -28,7 +28,6 @@ class PreviewExposureTests(TestCase):
                 response = self.client.get('/static/test.css', secure=True)
                 self.assertEqual(response.status_code, 200)
                 self.assertIn(b'color: blue', b''.join(response.streaming_content))
-                response.close()
                 for path in ['/static/../secret.key', '/static/%2e%2e/secret.key']:
                     response = self.client.get(path, secure=True)
                     self.assertIn(response.status_code, (400, 404))
